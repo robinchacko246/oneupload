@@ -11,6 +11,7 @@ function applyMode() {
   const register = mode() === 'register';
   $('name').hidden = !register;
   $('invite').hidden = !register || !inviteNeeded;
+  $('planPick').hidden = !register;
   $('password').autocomplete = register ? 'new-password' : 'current-password';
   $('password').placeholder = register ? t('Password (8+ അക്ഷരം)', 'Password (8+ characters)') : 'Password';
   go.textContent = register ? 'Create account' : 'Login';
@@ -51,7 +52,8 @@ form.addEventListener('submit', async (e) => {
   go.textContent = register ? 'Creating…' : 'Checking…';
   try {
     const body = { email: $('email').value.trim(), password: $('password').value };
-    if (register) Object.assign(body, { name: $('name').value.trim(), invite: $('invite').value });
+    const plan = document.querySelector('input[name=plan]:checked')?.value || 'trial';
+    if (register) Object.assign(body, { name: $('name').value.trim(), invite: $('invite').value, plan });
     const res = await fetch(register ? '/api/register' : '/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -60,7 +62,8 @@ form.addEventListener('submit', async (e) => {
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Something went wrong');
     go.textContent = 'Welcome ✓';
     const next = new URLSearchParams(location.search).get('next');
-    location.replace(next && next.startsWith('/') && !next.startsWith('//') ? next : register ? '/#channels' : '/');
+    // A paid plan chosen at sign-up opens the Plan page to pay; the trial goes straight to channels.
+    location.replace(next && next.startsWith('/') && !next.startsWith('//') ? next : register ? (plan !== 'trial' ? `/#plan/${plan}` : '/#channels') : '/');
   } catch (ex) {
     err.textContent = ex.message;
     form.classList.remove('shake');

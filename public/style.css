@@ -1268,3 +1268,16 @@ body.role-member #teamCard, body.role-member a[href="#plan"] { display: none !im
 .lang-switch.big button { padding: 10px 18px; font-size: 15px; }
 .meter { height: 10px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; margin: 6px 0 8px; }
 .meter i { display: block; height: 100%; background: var(--accent, #8b5cf6); width: 0; }
+
+.plan.pulse { border-color: var(--accent, #8b5cf6); animation: planPulse 1.6s ease-in-out 3; }
+@keyframes planPulse { 50% { box-shadow: 0 0 0 6px rgba(139, 92, 246, 0.25); } }
+.pays h4 { margin: 0 0 8px; }
+.pay-row { display: grid; grid-template-columns: 120px 1fr auto; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line, #2a2a2a); font-size: 14px; }
+.plan-pick { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 4px; }
+.plan-pick label { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid rgba(255,255,255,.14); border-radius: 12px; cursor: pointer; font-size: 13px; text-align: left; }
+.plan-pick input { position: absolute; opacity: 0; }
+.plan-pick label:has(input:checked) { border-color: #8b5cf6; box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.3); }
+.plan-pick b { font-size: 14px; }
+.plan-pick small { opacity: .7; }
+.plan-pick label { position: relative; }
+.plan-pick-note { grid-column: 1 / -1; opacity: .7; font-size: 12px; }

@@ -9,7 +9,7 @@ export const PLANS = [
   { id: 'pro', name: 'Pro', price: 999, channels: 15, env: 'RAZORPAY_PLAN_PRO' },
   { id: 'agency', name: 'Agency', price: 2499, channels: 50, env: 'RAZORPAY_PLAN_AGENCY' },
 ];
-export const TRIAL = { days: 14, channels: 3 };
+export const TRIAL = { days: 14, channels: 5 };
 
 export const billingConfigured = () => Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
 export const billingEnforced = () => process.env.BILLING_ON === '1';
@@ -54,3 +54,26 @@ export function webhookSignatureOk(rawBody, signature) {
   if (!secret || !rawBody) return false;
   return sameHex(signature, crypto.createHmac('sha256', secret).update(rawBody).digest('hex'));
 }
+
+// Extra channels beyond the plan: ₹120 each per month.
+export const EXTRA_PRICE = 120;
+
+// One-time payment (e.g. ₹120 for an extra channel this month).
+export const createOrder = (amountRupees, notes) =>
+  rzp('/orders', { amount: Math.round(amountRupees * 100), currency: 'INR', receipt: `ou_${Date.now()}`, notes });
+
+// Charges that go on the subscription's NEXT invoice (Razorpay "addons").
+export const addAddon = (subscriptionId, name, amountRupees, quantity) =>
+  rzp(`/subscriptions/${encodeURIComponent(subscriptionId)}/addons`, { item: { name, amount: Math.round(amountRupees * 100), currency: 'INR' }, quantity });
+export const deleteAddon = (addonId) => rzp(`/addons/${encodeURIComponent(addonId)}`, null, 'DELETE');
+
+// Switch plan from the next billing date.
+export const switchPlan = (subscriptionId, planId) =>
+  rzp(`/subscriptions/${encodeURIComponent(subscriptionId)}`, { plan_id: planId, schedule_change_at: 'cycle_end', customer_notify: 1 }, 'PATCH');
+
+// Order checkout success: signature = HMAC(order_id|payment_id, key secret).
+export function orderSignatureOk({ orderId, paymentId, signature }) {
+  const want = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '').update(`${orderId}|${paymentId}`).digest('hex');
+  return sameHex(signature, want);
+}
+export const planByRazorpayId = (rzpPlanId) => PLANS.find((p) => process.env[p.env] && process.env[p.env] === rzpPlanId);

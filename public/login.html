@@ -45,6 +45,13 @@
           </button>
         </div>
         <input class="text" id="invite" name="invite" type="password" placeholder="Invite code" autocomplete="off" hidden />
+        <div class="plan-pick" id="planPick" hidden>
+          <label><input type="radio" name="plan" value="trial" checked /><b data-en="Free trial">Free trial</b><small data-en="14 days · 5 channels · ₹0">14 ദിവസം · 5 channels · ₹0</small></label>
+          <label><input type="radio" name="plan" value="starter" /><b>Starter</b><small>₹499/mo · 5 channels</small></label>
+          <label><input type="radio" name="plan" value="pro" /><b>Pro</b><small>₹999/mo · 15 channels</small></label>
+          <label><input type="radio" name="plan" value="agency" /><b>Agency</b><small>₹2,499/mo · 50 channels</small></label>
+          <small class="plan-pick-note" data-en="Every account starts with the 14-day free trial. Extra channels: ₹120/month each.">എല്ലാ account-ഉം 14 ദിവസ free trial-ൽ തുടങ്ങും. അധിക channel: മാസം ₹120.</small>
+        </div>
       </div>
       <p class="hint" id="hint" hidden></p>
       <button class="btn-primary" type="submit" id="go">Login</button>

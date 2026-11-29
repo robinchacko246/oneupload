@@ -19,7 +19,7 @@ import { aiConfigured, writeCaption } from './ai.js';
 import { canWatermarkVideo, watermarkVideo } from './watermark.js';
 import { notifyConfigured, sendEmail } from './notify.js';
 import { sendPush, vapidKeys } from './push.js';
-import { PLANS, TRIAL, billingConfigured, billingEnforced, cancelSubscription, checkoutSignatureOk, createSubscription, planById, webhookSignatureOk } from './billing.js';
+import { EXTRA_PRICE, PLANS, TRIAL, addAddon, billingConfigured, billingEnforced, cancelSubscription, checkoutSignatureOk, createOrder, createSubscription, deleteAddon, orderSignatureOk, planById, planByRazorpayId, switchPlan, webhookSignatureOk } from './billing.js';
 import { migrateLegacyData } from './migrate.js';
 import {
   deleteYouTubeVideo,
@@ -160,6 +160,8 @@ app.post(
     if (await db.findUserByEmail(email)) return res.status(400).json({ error: tr(req, 'ഈ email-ൽ already account ഉണ്ട്. Login ചെയ്യൂ.', 'An account with this email already exists. Log in instead.') });
     const first = (await db.countUsers()) === 0;
     const user = await db.createUser({ email, name: String(name).trim().slice(0, 80), passwordHash: hashPassword(password), isOwner: first });
+    // Everyone starts on the free trial; a paid plan chosen at sign-up is paid on the Plan page next.
+    await db.saveSettings(user.id, { billing: { trialStarted: new Date().toISOString(), trialEnds: new Date(Date.now() + TRIAL.days * 864e5).toISOString(), chosenAtSignup: ['starter', 'pro', 'agency'].includes(req.body?.plan) ? req.body.plan : 'trial' } }).catch(() => {});
     // The first account takes over the channels and posts from the single-user version.
     if (first) await migrateLegacyData(user.id).catch((err) => console.error('[migrate]', err));
     startSession(req, res, user.id);
@@ -2158,21 +2160,36 @@ app.post(
 );
 
 // ---------- billing (Razorpay) ----------
+// settings.billing = { plan, status, subscriptionId, currentEnd, trialEnds, extraChannels,
+//                      nextAddon: { id, qty }, pendingPlan, payments: [...] }
 async function planOf(userId) {
   const [user, s] = await Promise.all([db.getUser(userId), db.getSettings(userId)]);
   const b = s.billing || {};
-  const active = b.status === 'active' && (!b.currentEnd || new Date(b.currentEnd).getTime() > Date.now() - 3 * 864e5);
+  const now = Date.now();
+  const active = b.status === 'active' && (!b.currentEnd || new Date(b.currentEnd).getTime() > now - 3 * 864e5);
   const plan = active ? planById(b.plan) : null;
-  const trialEnds = new Date(new Date(user?.createdAt || Date.now()).getTime() + TRIAL.days * 864e5);
+  const pending = active && b.pendingPlan ? planById(b.pendingPlan) : null;
+  const trialEnds = new Date(b.trialEnds || new Date(user?.createdAt || now).getTime() + TRIAL.days * 864e5);
+  const inTrial = !plan && trialEnds.getTime() > now;
+  const extra = plan ? b.extraChannels || 0 : 0;
   const free = Boolean(user?.isOwner) || !billingEnforced();
+  // An upgrade gives its channels straight away; the new price starts on the next billing date.
+  const included = plan ? Math.max(plan.channels, pending?.channels || 0) : inTrial ? TRIAL.channels : 0;
   return {
     free,
     plan: plan?.id || null,
-    status: b.status || (free ? 'free' : trialEnds > new Date() ? 'trial' : 'none'),
+    pendingPlan: pending?.id || null,
+    status: plan ? 'active' : inTrial ? 'trial' : b.status && b.status !== 'active' ? b.status : free ? 'free' : 'none',
     trialEnds: trialEnds.toISOString(),
-    channels: free ? Infinity : plan ? plan.channels : trialEnds > new Date() ? TRIAL.channels : 0,
+    included,
+    extraChannels: extra,
+    channels: free ? Infinity : included + extra,
+    monthly: plan ? (pending || plan).price + extra * EXTRA_PRICE : 0,
     subscriptionId: b.subscriptionId || null,
     currentEnd: b.currentEnd || null,
+    cancelAtEnd: Boolean(b.cancelAtEnd),
+    payments: (b.payments || []).slice(-10).reverse(),
+    _b: b,
   };
 }
 async function needRoom(userId, n) {
@@ -2180,32 +2197,75 @@ async function needRoom(userId, n) {
   if (p.free) return;
   const used = (await db.listChannels(userId)).length;
   if (used + n > p.channels) {
-    throw httpError(400, p.channels ? `Your plan allows ${p.channels} channels (${used} connected). Upgrade on the Plan page.` : 'Your trial has ended. Choose a plan on the Plan page to connect channels.');
+    if (p.plan) throw httpError(400, `Your ${planById(p.plan).name} plan has ${p.channels} channels (${used} connected). Add an extra channel for ₹${EXTRA_PRICE}/month on the Plan page.`);
+    if (p.status === 'trial') throw httpError(400, `The free trial allows ${p.channels} channels. Choose a plan on the Plan page to add more.`);
+    throw httpError(400, 'Your trial has ended. Choose a plan on the Plan page to connect channels.');
   }
 }
+const addPayment = (b, p) => [...(b.payments || []), { at: new Date().toISOString(), ...p }].slice(-30);
+
+// Keeps the addon on the next invoice equal to the number of extra channels.
+async function syncNextAddon(userId) {
+  const b = (await db.getSettings(userId)).billing || {};
+  if (!b.subscriptionId) return;
+  const want = b.status === 'active' ? b.extraChannels || 0 : 0;
+  if ((b.nextAddon?.qty || 0) === want) return;
+  if (b.nextAddon?.id) await deleteAddon(b.nextAddon.id).catch((err) => console.error('[billing] delete addon', err.message));
+  let nextAddon = null;
+  if (want > 0) {
+    const a = await addAddon(b.subscriptionId, `Extra channels (₹${EXTRA_PRICE} each)`, EXTRA_PRICE, want);
+    nextAddon = { id: a.id, qty: want };
+  }
+  await db.saveSettings(userId, { billing: { ...b, nextAddon } });
+}
+
+const billingOut = async (userId) => {
+  const { _b, ...p } = await planOf(userId);
+  return {
+    ...p,
+    channels: Number.isFinite(p.channels) ? p.channels : null,
+    used: (await db.listChannels(userId)).length,
+    trialDays: TRIAL.days,
+    trialChannels: TRIAL.channels,
+    extraPrice: EXTRA_PRICE,
+    plans: PLANS.map(({ env, ...x }) => ({ ...x, ready: Boolean(process.env[env]) })),
+    configured: billingConfigured(),
+    enforced: billingEnforced(),
+    keyId: process.env.RAZORPAY_KEY_ID || null,
+  };
+};
 
 app.get(
   '/api/billing',
+  asyncRoute(async (req, res) => res.json(await billingOut(req.userId))),
+);
+
+// Start the 14-day free trial (once).
+app.post(
+  '/api/billing/trial',
   asyncRoute(async (req, res) => {
-    const p = await planOf(req.userId);
-    res.json({
-      ...p,
-      channels: Number.isFinite(p.channels) ? p.channels : null,
-      used: (await db.listChannels(req.userId)).length,
-      plans: PLANS.map(({ env, ...x }) => ({ ...x, ready: Boolean(process.env[env]) })),
-      configured: billingConfigured(),
-      enforced: billingEnforced(),
-      keyId: process.env.RAZORPAY_KEY_ID || null,
-    });
+    const b = (await db.getSettings(req.userId)).billing || {};
+    if (b.trialStarted) throw httpError(400, 'The free trial was already used');
+    if (b.status === 'active') throw httpError(400, 'You already have a plan');
+    await db.saveSettings(req.userId, { billing: { ...b, trialStarted: new Date().toISOString(), trialEnds: new Date(Date.now() + TRIAL.days * 864e5).toISOString() } });
+    res.json(await billingOut(req.userId));
   }),
 );
 
+// Choose a plan: a new subscription (Razorpay checkout), or a switch from the next billing date.
 app.post(
   '/api/billing/subscribe',
   asyncRoute(async (req, res) => {
     if (!billingConfigured()) throw httpError(400, 'Payments are not set up yet');
     const plan = planById(String(req.body?.plan || ''));
     if (!plan) throw httpError(400, 'Choose a plan');
+    const p = await planOf(req.userId);
+    if (p.plan && p.subscriptionId && !p.cancelAtEnd) {
+      if (p.plan === plan.id) throw httpError(400, 'This is already your plan');
+      await switchPlan(p.subscriptionId, process.env[plan.env]);
+      await db.saveSettings(req.userId, { billing: { ...p._b, pendingPlan: plan.id } });
+      return res.json({ switched: true, ...(await billingOut(req.userId)) });
+    }
     const user = await db.getUser(req.userId);
     const sub = await createSubscription(plan, req.userId);
     await db.saveSettings(req.userId, { billingPending: { plan: plan.id, subscriptionId: sub.id, at: new Date().toISOString() } });
@@ -2213,7 +2273,7 @@ app.post(
   }),
 );
 
-// Checkout finished in the browser: check Razorpay's signature, then switch the plan on.
+// Subscription checkout finished in the browser: check Razorpay's signature, then switch the plan on.
 app.post(
   '/api/billing/verify',
   asyncRoute(async (req, res) => {
@@ -2221,8 +2281,72 @@ app.post(
     const pending = (await db.getSettings(req.userId)).billingPending;
     if (!pending || pending.subscriptionId !== b.razorpay_subscription_id) throw httpError(400, 'Unknown subscription');
     if (!checkoutSignatureOk({ paymentId: b.razorpay_payment_id, subscriptionId: b.razorpay_subscription_id, signature: b.razorpay_signature })) throw httpError(400, 'Payment could not be verified');
-    await db.saveSettings(req.userId, { billing: { plan: pending.plan, status: 'active', subscriptionId: pending.subscriptionId, since: new Date().toISOString(), currentEnd: new Date(Date.now() + 31 * 864e5).toISOString() } });
-    res.json(await planOf(req.userId));
+    const old = (await db.getSettings(req.userId)).billing || {};
+    const plan = planById(pending.plan);
+    await db.saveSettings(req.userId, {
+      billing: {
+        ...old,
+        plan: pending.plan,
+        status: 'active',
+        subscriptionId: pending.subscriptionId,
+        pendingPlan: null,
+        cancelAtEnd: false,
+        extraChannels: 0,
+        nextAddon: null,
+        since: new Date().toISOString(),
+        currentEnd: new Date(Date.now() + 31 * 864e5).toISOString(),
+        payments: addPayment(old, { kind: 'plan', plan: pending.plan, amount: plan?.price, paymentId: b.razorpay_payment_id }),
+      },
+      billingPending: null,
+    });
+    res.json(await billingOut(req.userId));
+  }),
+);
+
+// Extra channel: pay ₹120 now for this month; from the next bill it is added to the monthly charge.
+app.post(
+  '/api/billing/extra',
+  asyncRoute(async (req, res) => {
+    if (!billingConfigured()) throw httpError(400, 'Payments are not set up yet');
+    const p = await planOf(req.userId);
+    if (!p.plan) throw httpError(400, 'Choose a plan first; extra channels are added on top of a plan');
+    const qty = Math.min(20, Math.max(1, Number(req.body?.qty) || 1));
+    const order = await createOrder(qty * EXTRA_PRICE, { userId: req.userId, kind: 'extra', qty: String(qty) });
+    await db.saveSettings(req.userId, { extraPending: { orderId: order.id, qty, at: new Date().toISOString() } });
+    const user = await db.getUser(req.userId);
+    res.json({ orderId: order.id, amount: order.amount, keyId: process.env.RAZORPAY_KEY_ID, qty, name: user?.name || '', email: user?.email || '' });
+  }),
+);
+
+app.post(
+  '/api/billing/extra/verify',
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const s = await db.getSettings(req.userId);
+    const pending = s.extraPending;
+    if (!pending || pending.orderId !== b.razorpay_order_id) throw httpError(400, 'Unknown payment');
+    if (!orderSignatureOk({ orderId: b.razorpay_order_id, paymentId: b.razorpay_payment_id, signature: b.razorpay_signature })) throw httpError(400, 'Payment could not be verified');
+    const old = s.billing || {};
+    await db.saveSettings(req.userId, {
+      billing: { ...old, extraChannels: (old.extraChannels || 0) + pending.qty, payments: addPayment(old, { kind: 'extra', qty: pending.qty, amount: pending.qty * EXTRA_PRICE, paymentId: b.razorpay_payment_id }) },
+      extraPending: null,
+    });
+    await syncNextAddon(req.userId).catch((err) => console.error('[billing] addon', err.message));
+    res.json(await billingOut(req.userId));
+  }),
+);
+
+// One extra channel less from the next bill (no refund for this month).
+app.post(
+  '/api/billing/extra/remove',
+  asyncRoute(async (req, res) => {
+    const p = await planOf(req.userId);
+    if (!p.extraChannels) throw httpError(400, 'No extra channels to remove');
+    const used = (await db.listChannels(req.userId)).length;
+    if (used > p.included + p.extraChannels - 1) throw httpError(400, `Remove a channel first: ${used} channels are connected and the plan would allow ${p.included + p.extraChannels - 1}.`);
+    await db.saveSettings(req.userId, { billing: { ...p._b, extraChannels: p.extraChannels - 1 } });
+    await syncNextAddon(req.userId).catch((err) => console.error('[billing] addon', err.message));
+    res.json(await billingOut(req.userId));
   }),
 );
 
@@ -2237,20 +2361,35 @@ app.post(
   }),
 );
 
-// Razorpay webhook (subscription.activated / charged / cancelled / halted / completed).
+// Razorpay webhook. On each renewal (subscription.charged) the plan may have switched, and the
+// extra channels are put on the following invoice again.
 app.post('/api/billing/webhook', async (req, res) => {
   try {
     if (!webhookSignatureOk(req.rawBody, req.headers['x-razorpay-signature'])) return res.status(400).json({ error: 'Bad signature' });
     const ev = req.body || {};
     const sub = ev.payload?.subscription?.entity;
+    const pay = ev.payload?.payment?.entity;
     const userId = sub?.notes?.userId;
     if (sub && userId && (await db.getUser(userId))) {
       const old = (await db.getSettings(userId)).billing || {};
+      if (old.subscriptionId && old.subscriptionId !== sub.id) return res.json({ ok: true, ignored: 'old subscription' });
       const status = { 'subscription.activated': 'active', 'subscription.charged': 'active', 'subscription.resumed': 'active', 'subscription.pending': 'active', 'subscription.halted': 'halted', 'subscription.cancelled': 'cancelled', 'subscription.completed': 'cancelled', 'subscription.paused': 'paused' }[ev.event];
       if (status) {
-        await db.saveSettings(userId, {
-          billing: { ...old, plan: sub.notes?.plan || old.plan, status, subscriptionId: sub.id, currentEnd: sub.current_end ? new Date(sub.current_end * 1000).toISOString() : old.currentEnd },
-        });
+        const planNow = planByRazorpayId(sub.plan_id)?.id || old.plan;
+        const next = {
+          ...old,
+          plan: planNow,
+          status,
+          subscriptionId: sub.id,
+          pendingPlan: old.pendingPlan === planNow ? null : old.pendingPlan,
+          currentEnd: sub.current_end ? new Date(sub.current_end * 1000).toISOString() : old.currentEnd,
+        };
+        if (ev.event === 'subscription.charged') {
+          next.nextAddon = null; // used up by this invoice
+          if (pay?.id && !(old.payments || []).some((x) => x.paymentId === pay.id)) next.payments = addPayment(old, { kind: 'renewal', plan: planNow, amount: pay.amount ? pay.amount / 100 : null, paymentId: pay.id });
+        }
+        await db.saveSettings(userId, { billing: next });
+        if (ev.event === 'subscription.charged') await syncNextAddon(userId).catch((err) => console.error('[billing] addon', err.message));
       }
     }
     res.json({ ok: true });

@@ -452,6 +452,18 @@
       <div class="card-title"><h2>Plan</h2><span class="ml" id="planNow"></span></div>
       <p class="muted" id="planNote"></p>
       <div id="planList" class="plan-list"></div>
+    </section>
+    <section class="card" id="planExtra" hidden>
+      <div class="card-title"><h2 data-en="Extra channels">അധിക channels</h2><span class="ml" data-en="₹120 per channel per month">ഒരു channel-ന് മാസം ₹120</span></div>
+      <p class="muted" data-en="Need more channels than your plan has? Add one: you pay ₹120 now for this month, and from the next bill it is part of your monthly charge.">Plan-ലുള്ളതിൽ കൂടുതൽ channels വേണോ? ഒന്ന് ചേർക്കൂ: ഈ മാസത്തേക്ക് ഇപ്പോൾ ₹120, അടുത്ത bill മുതൽ മാസ തുകയിൽ ചേരും.</p>
+      <p id="extraText"></p>
+      <div class="actions" style="justify-content:flex-start">
+        <button type="button" class="btn-primary" style="width:auto;padding:11px 20px" id="extraAdd" data-en="＋ Add a channel (₹120)">＋ ഒരു channel ചേർക്കൂ (₹120)</button>
+        <button type="button" class="btn ghost" id="extraRemove" data-en="− Remove one (from next bill)">− ഒന്ന് കുറയ്ക്കൂ (അടുത്ത bill മുതൽ)</button>
+      </div>
+    </section>
+    <section class="card">
+      <div id="planPays" class="pays"></div>
       <div class="actions" id="planActions"></div>
     </section>
   </main>

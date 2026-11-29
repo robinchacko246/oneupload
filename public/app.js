@@ -3212,29 +3212,76 @@ $('#teamList').addEventListener('change', async (e) => {
 //  Plan & billing (Razorpay)
 // =====================================================================
 let billing = null;
-async function loadPlan() {
+let planArg = null; // plan chosen at sign-up (#plan/starter)
+const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+async function loadPlan(arg) {
+  if (arg) planArg = arg;
   billing = await apiFetch('/api/billing').then((r) => r.json()).catch(() => null);
   if (!billing) return;
   const b = billing;
-  const inr = (n) => `₹${n.toLocaleString('en-IN')}`;
-  $('#planNow').textContent = b.free ? tr('Owner account · limit ഇല്ല', 'Owner account · no limits') : b.plan ? `${b.plans.find((p) => p.id === b.plan)?.name} · ${b.status}` : b.status === 'trial' ? tr('Free trial', 'Free trial') : tr('Plan ഇല്ല', 'No plan');
+  const planName = (id) => b.plans.find((p) => p.id === id)?.name || id;
+  const fmtD = (iso) => (iso ? new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+  const daysLeft = Math.max(0, Math.ceil((new Date(b.trialEnds) - Date.now()) / 864e5));
+
+  // Header line.
+  let now;
+  if (b.plan) now = `${planName(b.plan)} · ${inr(b.monthly)}/${tr('മാസം', 'month')}`;
+  else if (b.status === 'trial') now = tr(`Free trial · ${daysLeft} ദിവസം ബാക്കി`, `Free trial · ${daysLeft} days left`);
+  else now = b.free ? tr('Owner account · limit ഇല്ല', 'Owner account · no limits') : tr('Plan ഇല്ല', 'No plan');
+  $('#planNow').textContent = now;
+
   const notes = [];
-  if (!b.free && b.status === 'trial') notes.push(tr(`Free trial ${new Date(b.trialEnds).toLocaleDateString()} വരെ (${b.channels} channels).`, `Free trial until ${new Date(b.trialEnds).toLocaleDateString()} (${b.channels} channels).`));
   if (b.channels != null) notes.push(tr(`${b.used} / ${b.channels} channels ഉപയോഗിക്കുന്നു.`, `${b.used} of ${b.channels} channels used.`));
-  if (!b.configured) notes.push(tr('Payments ഇതുവരെ set up ചെയ്തിട്ടില്ല (Razorpay keys Vercel-ൽ ചേർക്കണം).', 'Payments are not set up yet (Razorpay keys need to be added in Vercel).'));
-  if (!b.enforced) notes.push(tr('Limits ഇപ്പോൾ ഓഫ് ആണ് (BILLING_ON=1 ആക്കിയാൽ ഓണാകും).', 'Limits are off for now (they turn on with BILLING_ON=1).'));
+  if (b.pendingPlan) notes.push(tr(`${fmtD(b.currentEnd)} മുതൽ ${planName(b.pendingPlan)} plan-ലേക്ക് മാറും (channels ഇപ്പോൾ തന്നെ കിട്ടും).`, `Switching to ${planName(b.pendingPlan)} on ${fmtD(b.currentEnd)} (its channels are yours already).`));
+  if (b.cancelAtEnd) notes.push(tr(`${fmtD(b.currentEnd)}-ന് plan അവസാനിക്കും.`, `The plan ends on ${fmtD(b.currentEnd)}.`));
+  else if (b.plan && b.currentEnd) notes.push(tr(`അടുത്ത bill: ${fmtD(b.currentEnd)} · ${inr(b.monthly)}.`, `Next bill: ${fmtD(b.currentEnd)} · ${inr(b.monthly)}.`));
+  if (b.free) notes.push(tr('നിങ്ങളുടെ account-ന് limit ഇല്ല (owner, അല്ലെങ്കിൽ limits ഓഫ്).', 'Your account has no limits (owner, or limits are off).'));
+  if (!b.configured) notes.push(tr('Payments ഇതുവരെ set up ആയിട്ടില്ല.', 'Payments are not set up yet.'));
   $('#planNote').textContent = notes.join(' ');
-  $('#planList').innerHTML = b.plans
-    .map(
-      (p) => `<div class="plan ${b.plan === p.id ? 'on' : ''}">
-        <b>${esc(p.name)}</b>
-        <div class="price">${inr(p.price)}<small>/${tr('മാസം', 'month')}</small></div>
-        <small>${p.channels} channels · ${tr('എല്ലാ features-ഉം', 'all features')}</small>
-        ${b.plan === p.id ? `<span class="tag">${tr('ഇപ്പോഴത്തെ plan', 'Current plan')}</span>` : `<button class="btn small" data-plan="${p.id}" ${!b.configured || !p.ready || b.free ? 'disabled' : ''}>${tr('ഇത് എടുക്കൂ', 'Choose')}</button>`}
-      </div>`,
-    )
-    .join('');
-  $('#planActions').innerHTML = b.subscriptionId && b.status === 'active' ? `<button class="btn ghost" id="planCancel">${tr('Subscription നിർത്തുക (ഈ മാസം അവസാനം)', 'Cancel at the end of this period')}</button>` : '';
+
+  const canPay = b.configured && !b.free;
+  const trialCard = `<div class="plan ${!b.plan && b.status === 'trial' ? 'on' : ''}">
+      <b>${tr('Free trial', 'Free trial')}</b>
+      <div class="price">₹0<small>/${b.trialDays} ${tr('ദിവസം', 'days')}</small></div>
+      <small>${b.trialChannels} channels · ${tr('എല്ലാ features-ഉം · card വേണ്ട', 'all features · no card needed')}</small>
+      ${!b.plan && b.status === 'trial' ? `<span class="tag">${tr(`${daysLeft} ദിവസം ബാക്കി`, `${daysLeft} days left`)}</span>` : b.plan ? '' : `<span class="tag">${tr('കഴിഞ്ഞു', 'Used')}</span>`}
+    </div>`;
+  $('#planList').innerHTML =
+    trialCard +
+    b.plans
+      .map((p) => {
+        const current = b.plan === p.id;
+        const pending = b.pendingPlan === p.id;
+        const label = current ? '' : b.plan ? tr('ഇതിലേക്ക് മാറുക', 'Switch to this') : tr('ഇത് എടുക്കൂ', 'Choose');
+        const hl = planArg === p.id && !b.plan ? 'pulse' : '';
+        return `<div class="plan ${current ? 'on' : ''} ${hl}">
+          <b>${esc(p.name)}</b>
+          <div class="price">${inr(p.price)}<small>/${tr('മാസം', 'month')}</small></div>
+          <small>${p.channels} channels ${tr('ഉൾപ്പെടെ', 'included')} · +${inr(b.extraPrice)}/${tr('അധിക channel', 'extra channel')}</small>
+          ${current ? `<span class="tag">${tr('ഇപ്പോഴത്തെ plan', 'Current plan')}</span>` : pending ? `<span class="tag">${tr('മാറുന്നു', 'Switching')} · ${fmtD(b.currentEnd)}</span>` : `<button class="btn small ${hl ? 'btn-primary' : ''}" data-plan="${p.id}" ${!canPay || !p.ready ? 'disabled' : ''}>${label}</button>`}
+        </div>`;
+      })
+      .join('');
+
+  // Extra channels (only with a paid plan).
+  const extra = $('#planExtra');
+  extra.hidden = !b.plan;
+  if (b.plan) {
+    const p = b.plans.find((x) => x.id === b.plan);
+    $('#extraText').innerHTML = `${tr('Plan-ൽ ഉൾപ്പെട്ടത്', 'Included in the plan')}: <b>${b.included}</b> · ${tr('അധിക channels', 'Extra channels')}: <b>${b.extraChannels}</b> × ${inr(b.extraPrice)}
+      <br>${tr('മാസ bill', 'Monthly bill')}: ${inr((b.pendingPlan ? b.plans.find((x) => x.id === b.pendingPlan) : p).price)} + ${inr(b.extraChannels * b.extraPrice)} = <b>${inr(b.monthly)}</b>`;
+    $('#extraRemove').disabled = !b.extraChannels;
+    $('#extraAdd').disabled = !canPay;
+  }
+
+  $('#planActions').innerHTML = b.subscriptionId && b.plan && !b.cancelAtEnd ? `<button class="btn ghost" id="planCancel">${tr('Subscription നിർത്തുക (ഈ billing period അവസാനം)', 'Cancel at the end of this billing period')}</button>` : '';
+  $('#planPays').innerHTML = b.payments?.length
+    ? `<h4>${tr('Payments', 'Payments')}</h4>` +
+      b.payments
+        .map((x) => `<div class="pay-row"><span>${fmtD(x.at)}</span><span>${x.kind === 'extra' ? tr(`${x.qty} അധിക channel (ഈ മാസം)`, `${x.qty} extra channel (this month)`) : x.kind === 'renewal' ? tr('മാസ bill', 'Monthly bill') : `${planName(x.plan)} plan`}</span><b>${x.amount != null ? inr(x.amount) : ''}</b></div>`)
+        .join('')
+    : '';
+  if (planArg && !b.plan) $('#planList .pulse')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 function loadRazorpay() {
   if (window.Razorpay) return Promise.resolve();
@@ -3246,36 +3293,70 @@ function loadRazorpay() {
     document.head.append(s);
   });
 }
+async function payWithRazorpay(options, verifyPath, okText) {
+  await loadRazorpay();
+  return new Promise((resolve) => {
+    const rzp = new window.Razorpay({
+      name: 'One Upload',
+      theme: { color: '#8b5cf6' },
+      ...options,
+      handler: async (resp) => {
+        const v = await apiFetch(verifyPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(resp) });
+        const vj = await v.json().catch(() => ({}));
+        if (!v.ok) toast(vj.error || 'Payment could not be verified', true);
+        else toast(okText);
+        planArg = null;
+        loadPlan();
+        resolve(v.ok);
+      },
+      modal: { ondismiss: () => resolve(false) },
+    });
+    rzp.open();
+  });
+}
 $('#planList').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-plan]');
   if (!b) return;
+  const plan = billing.plans.find((p) => p.id === b.dataset.plan);
+  if (billing.plan && !confirm(tr(`${plan.name} plan-ലേക്ക് മാറട്ടേ? പുതിയ വില (${inr(plan.price)}) അടുത്ത bill മുതൽ.`, `Switch to ${plan.name}? The new price (${inr(plan.price)}) starts from the next bill.`))) return;
   b.disabled = true;
   try {
-    const res = await apiFetch('/api/billing/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: b.dataset.plan }) });
+    const res = await apiFetch('/api/billing/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: plan.id }) });
     const j = await res.json();
     if (!res.ok) throw new Error(j.error || 'Could not start');
-    await loadRazorpay();
-    const rzp = new window.Razorpay({
-      key: j.keyId,
-      subscription_id: j.subscriptionId,
-      name: 'One Upload',
-      description: `${j.plan} plan`,
-      prefill: { name: j.name, email: j.email },
-      theme: { color: '#8b5cf6' },
-      handler: async (resp) => {
-        const v = await apiFetch('/api/billing/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(resp) });
-        const vj = await v.json().catch(() => ({}));
-        if (!v.ok) return toast(vj.error || 'Payment could not be verified', true);
-        toast(tr('Plan ഓണായി. നന്ദി!', 'Your plan is active. Thank you!'));
-        loadPlan();
-      },
-    });
-    rzp.open();
+    if (j.switched) {
+      toast(tr('Plan മാറ്റം schedule ചെയ്തു', 'Plan switch scheduled'));
+      return loadPlan();
+    }
+    await payWithRazorpay({ key: j.keyId, subscription_id: j.subscriptionId, description: `${plan.name} plan`, prefill: { name: j.name, email: j.email } }, '/api/billing/verify', tr('Plan ഓണായി. നന്ദി!', 'Your plan is active. Thank you!'));
   } catch (err) {
     toast(err.message, true);
   } finally {
     b.disabled = false;
   }
+});
+$('#extraAdd').addEventListener('click', async () => {
+  const btn = $('#extraAdd');
+  if (!confirm(tr(`ഒരു അധിക channel: ഇപ്പോൾ ${inr(billing.extraPrice)} (ഈ മാസത്തേക്ക്), അടുത്ത bill മുതൽ മാസം ${inr(billing.extraPrice)} കൂടുതൽ. തുടരട്ടേ?`, `One extra channel: ${inr(billing.extraPrice)} now (for this month), then ${inr(billing.extraPrice)} more on each monthly bill. Continue?`))) return;
+  btn.disabled = true;
+  try {
+    const res = await apiFetch('/api/billing/extra', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ qty: 1 }) });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || 'Could not start');
+    await payWithRazorpay({ key: j.keyId, order_id: j.orderId, amount: j.amount, currency: 'INR', description: tr('അധിക channel', 'Extra channel'), prefill: { name: j.name, email: j.email } }, '/api/billing/extra/verify', tr('അധിക channel ചേർത്തു', 'Extra channel added'));
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+$('#extraRemove').addEventListener('click', async () => {
+  if (!confirm(tr('ഒരു അധിക channel അടുത്ത bill മുതൽ മാറ്റട്ടേ? (ഈ മാസത്തെ തുക തിരികെ കിട്ടില്ല)', 'Remove one extra channel from the next bill? (This month is not refunded.)'))) return;
+  const r = await apiFetch('/api/billing/extra/remove', { method: 'POST' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'Failed', true);
+  toast(tr('അടുത്ത bill മുതൽ മാറും', 'Removed from the next bill'));
+  loadPlan();
 });
 $('#planActions').addEventListener('click', async (e) => {
   if (!e.target.closest('#planCancel')) return;
@@ -3929,7 +4010,7 @@ function showView(hash) {
   if (name === 'ideas') loadIdeas();
   if (name === 'bio') loadBio();
   if (name === 'auto') loadRules();
-  if (name === 'plan') loadPlan();
+  if (name === 'plan') loadPlan(arg);
   if (name === 'queue') renderFestivals();
   if (name === 'analytics') renderReportForm();
   if (name === 'settings') openSettings(arg);
