@@ -1332,7 +1332,7 @@ function renderBioPage(page, extra) {
   for (const l of d.links || []) buttons.push(`<a class="btn" href="${escHtml(l.url)}" target="_blank" rel="noopener">${escHtml(l.label)}</a>`);
   const grid = extra.posts.length
     ? `<div class="grid">${extra.posts
-        .map((p) => `<a href="${escHtml(p.link)}" target="_blank" rel="noopener"><img src="${escHtml(p.img)}" alt="" loading="lazy">${p.video ? '<span>▶</span>' : ''}</a>`)
+        .map((p) => `<a href="${escHtml(p.link)}" target="_blank" rel="noopener"><img src="${escHtml(p.img)}" alt="" loading="lazy">${p.video ? '<span>&#9654;&#xFE0E;</span>' : ''}</a>`)
         .join('')}</div>`
     : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -1352,7 +1352,7 @@ p.bio{color:#b9aea3;white-space:pre-line;line-height:1.5;margin:0 0 24px}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:28px}
 .grid a{position:relative;aspect-ratio:1;overflow:hidden;border-radius:6px;background:#1f1b19}
 .grid img{width:100%;height:100%;object-fit:cover;display:block}
-.grid span{position:absolute;top:6px;right:8px;font-size:13px;text-shadow:0 1px 3px #000}
+.grid span{position:absolute;top:6px;right:8px;font-size:13px;color:#fff;text-shadow:0 1px 3px #000}
 footer{margin-top:34px;font-size:12px;color:#6f655d}footer a{color:inherit}
 </style></head><body><main>
 ${avatar}
