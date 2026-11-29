@@ -8,7 +8,7 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+Malayalam:wght@400;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+Malayalam:wght@400;600&family=Baloo+Chettan+2:wght@500;700;800&family=Anek+Malayalam:wdth,wght@75..125,500..800&family=Manjari:wght@400;700&family=Noto+Serif+Malayalam:wght@400;700&family=Poppins:ital,wght@0,400;0,600;0,700;0,800;1,700&family=Chilanka&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
   <script src="/i18n.js" defer></script>
 </head>
@@ -531,11 +531,23 @@
                 <option value="bold" data-en="Bold accent">Bold accent</option>
               </select></label>
           </div>
+          <div class="bio-two">
+            <label class="group"><span class="label">Font</span>
+              <select class="text" id="dFont">
+                <option value="auto" data-en="Auto (by template)">Auto (template അനുസരിച്ച്)</option>
+                <option value="rounded" data-en="Rounded bold · Malayalam">Rounded bold · മലയാളം</option>
+                <option value="condensed" data-en="Condensed bold · Malayalam">Condensed bold · മലയാളം</option>
+                <option value="modern" data-en="Modern · Malayalam">Modern · മലയാളം</option>
+                <option value="classic" data-en="Classic serif · Malayalam">Classic serif · മലയാളം</option>
+                <option value="hand" data-en="Handwritten · Malayalam">Handwritten · മലയാളം</option>
+              </select></label>
+            <label class="group"><span class="label" data-en="Highlight colour">Highlight colour</span><input type="color" id="dHi" value="#ffc21a" /></label>
+          </div>
           <div class="group"><span class="label">Photo</span><input type="file" id="dPhoto" accept="image/*" /><small class="muted" id="dPhotoNote"></small></div>
           <div class="group"><span class="label" data-en="Photo 2 (for “2 photos”)">Photo 2 (“2 photos”-ന്)</span><input type="file" id="dPhoto2" accept="image/*" /></div>
           <label class="group"><span class="label" data-en="Small line on top">മുകളിലെ ചെറിയ വരി</span><input class="text" id="dKicker" maxlength="40" placeholder="BRIDAL SEASON 2027" /></label>
-          <label class="group"><span class="label">Headline</span><input class="text" id="dHead" maxlength="80" placeholder="Your dream look," /></label>
-          <label class="group"><span class="label" data-en="Second line (italic, accent colour)">രണ്ടാം വരി (italic, accent colour)</span><input class="text" id="dAccent" maxlength="80" placeholder="booked early." /></label>
+          <label class="group"><span class="label">Headline</span><input class="text" id="dHead" maxlength="80" placeholder="Custom Stitching ലൂടെ" /></label>
+          <label class="group"><span class="label" data-en="Second line (italic, accent colour)">രണ്ടാം വരി (italic, accent colour)</span><input class="text" id="dAccent" maxlength="80" placeholder="ഇനി നിങ്ങളും തിളങ്ങും." /></label>
           <label class="group"><span class="label" data-en="Detail line (Quote: the person’s name)">വിവരം (Quote-ൽ ആളുടെ പേര്)</span><input class="text" id="dSub" maxlength="90" placeholder="Bridal makeup · Hair · Saree draping" /></label>
           <div class="bio-two">
             <label class="group"><span class="label" data-en="Button text">Button text</span><input class="text" id="dCta" maxlength="40" placeholder="DM to book" /></label>

@@ -1897,6 +1897,11 @@ $('#aiCaption').addEventListener('click', async () => {
 // =====================================================================
 // Templates: each draws one 1080-wide canvas (1350 tall = post, 1920 = story) from the inputs.
 const TEMPLATES = [
+  { id: 'poster', ml: 'Poster', en: 'Poster', font: 'rounded' },
+  { id: 'bottomline', ml: 'Bottom headline', en: 'Bottom headline', font: 'rounded' },
+  { id: 'sticker', ml: 'Festive sticker', en: 'Festive sticker', font: 'rounded' },
+  { id: 'boldwave', ml: 'Bold + wave', en: 'Bold + wave', font: 'condensed' },
+  { id: 'bigtype', ml: 'Big type', en: 'Big type', font: 'rounded' },
   { id: 'hero', ml: 'Photo + text', en: 'Photo + text' },
   { id: 'full', ml: 'Full photo', en: 'Full photo' },
   { id: 'frame', ml: 'Frame', en: 'Frame' },
@@ -1914,8 +1919,28 @@ const TEMPLATES = [
 let dTemplate = 'hero';
 let dPhotoBitmap = null;
 let dPhoto2Bitmap = null;
-const SERIF = 'Georgia, "Times New Roman", serif';
-const SANS = '"Segoe UI", Roboto, Arial, sans-serif';
+const SERIF = 'Georgia, "Noto Serif Malayalam", "Times New Roman", serif';
+const SANS = '"Segoe UI", Roboto, "Manjari", "Noto Sans Malayalam", Arial, sans-serif';
+// Headline fonts (each covers English + Malayalam). Loaded from Google Fonts in index.html.
+const FONTS = {
+  classic: { head: SERIF, w: 400, italic: true, load: ['Noto Serif Malayalam'] },
+  rounded: { head: '"Baloo Chettan 2", sans-serif', w: 800, size: 1.12, load: ['Baloo Chettan 2'] },
+  condensed: { head: '"Anek Malayalam", sans-serif', w: 800, stretch: 'condensed', size: 1.3, upper: true, line: 0.98, load: ['Anek Malayalam'] },
+  modern: { head: '"Poppins", "Manjari", sans-serif', w: 800, size: 0.95, load: ['Poppins', 'Manjari'] },
+  hand: { head: '"Chilanka", cursive', w: 400, size: 1.05, load: ['Chilanka'] },
+};
+const hasMalayalam = (s) => /[\u0D00-\u0D7F]/.test(s);
+const fontReady = new Map();
+function loadFont(key) {
+  const f = FONTS[key];
+  if (!fontReady.has(key)) {
+    fontReady.set(
+      key,
+      Promise.all((f.load || []).map((fam) => document.fonts.load(`${f.w} 64px "${fam}"`, 'Aa മലയാളം').catch(() => null))),
+    );
+  }
+  return fontReady.get(key);
+}
 
 function hexLum(hex) {
   const n = parseInt(String(hex).slice(1), 16);
@@ -2002,7 +2027,8 @@ function shadow(ctx, on) {
 }
 
 // Text block: kicker, headline, italic accent line, detail. Returns the y after it.
-function textBlock(ctx, d, x, y, { align = 'center', maxW = 940, scale = 1, colors }) {
+function textBlock(ctx, d, x, y, opts) {
+  const { align = 'center', maxW = 940, scale = 1, colors } = opts;
   const story = d.story;
   ctx.textAlign = align;
   ctx.textBaseline = 'top';
@@ -2012,19 +2038,32 @@ function textBlock(ctx, d, x, y, { align = 'center', maxW = 940, scale = 1, colo
     spacedText(ctx, d.kicker.toUpperCase(), x, y, 6 * scale, align);
     y += (story ? 62 : 52) * scale;
   }
-  const hs = Math.round((story ? 84 : 70) * scale);
-  ctx.font = `${hs}px ${SERIF}`;
-  ctx.fillStyle = colors.ink;
-  for (const ln of wrapLines(ctx, d.head, maxW)) {
-    ctx.fillText(ln, x, y);
-    y += hs * 1.15;
+  const F = d.font || FONTS.classic;
+  const hs = Math.round((story ? 84 : 70) * scale * (F.size || 1));
+  const lh = hs * (F.line || 1.15);
+  ctx.fontStretch = F.stretch || 'normal';
+  const headText = (t) => (F.upper ? String(t || '').toUpperCase() : t);
+  const line = (txt, fill) => {
+    if (d.outline) {
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = hs * 0.16;
+      ctx.strokeStyle = d.outline;
+      ctx.strokeText(txt, x, y);
+    }
+    ctx.fillStyle = fill;
+    ctx.fillText(txt, x, y);
+  };
+  ctx.font = `${F.w} ${hs}px ${F.head}`;
+  for (const ln of wrapLines(ctx, headText(d.head), maxW)) {
+    line(ln, opts.headColor || colors.ink);
+    y += lh;
   }
-  ctx.font = `italic ${hs}px ${SERIF}`;
-  ctx.fillStyle = colors.accent;
-  for (const ln of wrapLines(ctx, d.accentLine, maxW)) {
-    ctx.fillText(ln, x, y);
-    y += hs * 1.15;
+  ctx.font = `${F.italic ? 'italic ' : ''}${F.w} ${hs}px ${F.head}`;
+  for (const ln of wrapLines(ctx, headText(d.accentLine), maxW)) {
+    line(ln, opts.hiColor || (F.italic ? colors.accent : d.hi || colors.accent));
+    y += lh;
   }
+  ctx.fontStretch = 'normal';
   if (d.sub) {
     y += 16 * scale;
     ctx.font = `${Math.round((story ? 34 : 30) * scale)}px ${SANS}`;
@@ -2132,7 +2171,199 @@ function drawFooter(ctx, d, colors, { x0 = 0, x1 = 1080, line = true } = {}) {
   }
 }
 
+// Contact bar along the bottom: phone left, location right.
+function drawBar(ctx, d, c, { dark = true } = {}) {
+  const h = d.story ? 130 : 96;
+  const y = d.H - h;
+  if (dark) {
+    const fade = d.story ? 320 : 220;
+    const g = ctx.createLinearGradient(0, y - fade, 0, d.H);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.45, 'rgba(0,0,0,0.6)');
+    g.addColorStop(1, 'rgba(0,0,0,0.8)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y - fade, 1080, h + fade);
+  }
+  ctx.strokeStyle = dark ? 'rgba(255,255,255,0.25)' : withAlpha(c.ink, 0.2);
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(50, y);
+  ctx.lineTo(1030, y);
+  ctx.stroke();
+  const ink = dark ? '#ffffff' : c.ink;
+  ctx.fillStyle = ink;
+  ctx.textBaseline = 'middle';
+  ctx.font = `500 ${d.story ? 32 : 27}px "Poppins", ${SANS}`;
+  const phone = d.b.phone || '';
+  const loc = d.b.location || d.b.website || '';
+  if (phone) {
+    ctx.textAlign = 'left';
+    ctx.fillText(`✆ ${phone}`, 60, y + h / 2, loc ? 520 : 960);
+  }
+  if (loc) {
+    ctx.textAlign = 'right';
+    ctx.fillText(loc, 1020, y + h / 2, phone ? 420 : 960);
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  return y;
+}
+// Small CTA pill above the bar (posters).
+function drawPill(ctx, d, c, y, x = 540) {
+  if (!d.cta) return;
+  ctx.font = `700 ${d.story ? 36 : 30}px "Poppins", ${SANS}`;
+  const tw = ctx.measureText(d.cta).width + 80;
+  const h = d.story ? 84 : 70;
+  ctx.fillStyle = d.hi || c.accent;
+  ctx.beginPath();
+  ctx.roundRect(x - tw / 2, y, tw, h, h / 2);
+  ctx.fill();
+  ctx.fillStyle = hexLum(d.hi || c.accent) > 0.4 ? '#161311' : '#ffffff';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(d.cta, x, y + h / 2);
+  ctx.textBaseline = 'top';
+}
+
 const DRAW = {
+  // Big headline at the top over a full photo (like a shop poster).
+  poster(ctx, d, c) {
+    photoIn(ctx, d.photo, 0, 0, 1080, d.H, (p) => p.rect(0, 0, 1080, d.H));
+    const g = ctx.createLinearGradient(0, 0, 0, d.H * 0.55);
+    g.addColorStop(0, 'rgba(5,10,30,0.85)');
+    g.addColorStop(1, 'rgba(5,10,30,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 1080, d.H * 0.55);
+    drawTop(ctx, d, { ...c, bg: '#0a0f24', ink: '#ffffff' }, { size: 0.95 });
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 18;
+    textBlock(ctx, { ...d, kicker: '', sub: '' }, 540, d.story ? 260 : 170, { colors: { ...c, ink: '#ffffff', accent: d.hi }, headColor: '#ffffff', hiColor: d.hi, scale: d.story ? 1.15 : 1.05 });
+    ctx.shadowColor = 'transparent';
+    const barY = drawBar(ctx, d, c);
+    if (d.sub) {
+      ctx.font = `600 ${d.story ? 34 : 28}px "Poppins", ${SANS}`;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(d.sub, 540, barY - (d.story ? 200 : 64), 980);
+    }
+    if (d.story) drawPill(ctx, d, c, barY - 130);
+  },
+  // Full photo, headline at the bottom left.
+  bottomline(ctx, d, c) {
+    photoIn(ctx, d.photo, 0, 0, 1080, d.H, (p) => p.rect(0, 0, 1080, d.H));
+    const g = ctx.createLinearGradient(0, d.H * 0.45, 0, d.H);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,0.85)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, d.H * 0.45, 1080, d.H * 0.55);
+    drawTop(ctx, d, { ...c, bg: '#ffffff', ink: '#1c1a18' }, { size: 0.95 });
+    const barY = d.H - (d.story ? 130 : 96);
+    const top = barY - (d.story ? 560 : 400);
+    ctx.shadowColor = 'rgba(0,0,0,0.5)';
+    ctx.shadowBlur = 14;
+    let y = textBlock(ctx, { ...d, kicker: '', sub: '', outline: null }, 60, top, { align: 'left', maxW: 900, colors: { ...c, ink: '#ffffff' }, headColor: d.hi, hiColor: d.hi, scale: d.story ? 1.05 : 0.95 });
+    ctx.shadowColor = 'transparent';
+    if (d.sub) {
+      ctx.textAlign = 'left';
+      ctx.font = `700 ${d.story ? 34 : 30}px "Poppins", ${SANS}`;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(d.sub, 60, y + 10, 960);
+      ctx.textAlign = 'center';
+    }
+    // The bar sits on the dark end of the photo, so its text is light.
+    drawBar(ctx, d, { ...c, ink: '#ffffff' }, { dark: false });
+  },
+  // Bright background, outlined sticker-style headline, photo card, quote line.
+  sticker(ctx, d, c) {
+    const base = d.hi || c.accent;
+    const g = ctx.createRadialGradient(540, d.H * 0.55, 100, 540, d.H * 0.55, d.H * 0.75);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.25, withAlpha(base, 0.55));
+    g.addColorStop(1, base);
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, 1080, d.H);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 1080, d.H);
+    const deep = hexLum(c.bg) < 0.2 ? c.bg : '#1b2340';
+    drawTop(ctx, d, { ...c, bg: base, ink: deep }, { size: 0.95 });
+    ctx.shadowColor = withAlpha(deep, 0.9);
+    ctx.shadowOffsetX = 8;
+    ctx.shadowOffsetY = 10;
+    const y = textBlock(ctx, { ...d, kicker: '', sub: '', outline: deep }, 540, d.story ? 250 : 165, { colors: { ...c, ink: '#ffffff' }, headColor: '#ffffff', hiColor: '#ffffff', scale: d.story ? 1.05 : 0.95, maxW: 960 });
+    ctx.shadowColor = 'transparent';
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+    const barY = d.H - (d.story ? 130 : 96);
+    const ph = barY - y - (d.story ? 200 : 140);
+    const pw = Math.min(840, ph * 0.9);
+    if (ph > 200) {
+      shadow(ctx, true);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.roundRect(540 - pw / 2 - 12, y + 30 - 12, pw + 24, ph + 24, 36);
+      ctx.fill();
+      shadow(ctx, false);
+      photoIn(ctx, d.photo, 540 - pw / 2, y + 30, pw, ph, (p) => p.roundRect(540 - pw / 2, y + 30, pw, ph, 28));
+    }
+    if (d.sub) {
+      ctx.font = `italic 700 ${d.story ? 36 : 30}px "Poppins", ${SANS}`;
+      ctx.fillStyle = deep;
+      ctx.fillText(`“${d.sub}”`, 540, barY - (d.story ? 90 : 64), 980);
+    }
+    drawBar(ctx, d, { ...c, ink: deep }, { dark: false });
+  },
+  // Light page, wave band on top, huge condensed headline, photo bottom right.
+  boldwave(ctx, d, c) {
+    const light = hexLum(c.bg) > 0.5 ? c.bg : '#ffffff';
+    const ink = hexLum(c.bg) < 0.2 ? c.bg : hexLum(c.accent) < 0.2 ? c.accent : '#0f1b4c';
+    const wave = d.hi || c.accent;
+    ctx.fillStyle = light;
+    ctx.fillRect(0, 0, 1080, d.H);
+    ctx.fillStyle = wave;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(1080, 0);
+    ctx.lineTo(1080, 40);
+    ctx.bezierCurveTo(760, 120, 360, -30, 0, 70);
+    ctx.closePath();
+    ctx.fill();
+    drawTop(ctx, d, { ...c, bg: light, ink }, { x: 70, y: d.story ? 130 : 100, align: 'left', size: 1.1 });
+    let y = textBlock(ctx, { ...d, kicker: '', sub: '' }, 70, d.story ? 330 : 250, { align: 'left', maxW: 880, colors: { ...c, ink }, headColor: ink, hiColor: ink, scale: d.story ? 1.15 : 1.05 });
+    if (d.sub) {
+      ctx.textAlign = 'left';
+      ctx.font = `500 ${d.story ? 36 : 31}px "Poppins", ${SANS}`;
+      ctx.fillStyle = withAlpha(ink, 0.85);
+      for (const ln of wrapLines(ctx, d.sub, 760)) {
+        ctx.fillText(ln, 70, y + 6);
+        y += d.story ? 48 : 42;
+      }
+      ctx.textAlign = 'center';
+    }
+    const pTop = y + (d.story ? 60 : 40);
+    const pw = d.story ? 760 : 620;
+    const ph = d.H - pTop - 40;
+    if (ph > 160) photoIn(ctx, d.photo, 1080 - pw - 50, pTop, pw, ph, (p) => p.roundRect(1080 - pw - 50, pTop, pw, ph, 28));
+    ctx.textAlign = 'left';
+    ctx.fillStyle = ink;
+    ctx.font = `800 ${d.story ? 34 : 28}px "Poppins", ${SANS}`;
+    ctx.fillText(d.cta || 'Contact Now', 70, d.H - (d.story ? 170 : 120), 1080 - pw - 140);
+    ctx.font = `500 ${d.story ? 30 : 25}px "Poppins", ${SANS}`;
+    const contact = d.b.phone || d.b.website || '';
+    for (const [n, ln] of wrapLines(ctx, contact ? `✆ ${contact}` : '', 1080 - pw - 140).slice(0, 3).entries()) ctx.fillText(ln, 70, d.H - (d.story ? 120 : 80) + n * 32);
+    ctx.textAlign = 'center';
+  },
+  // Text only, very big, on the brand / accent colour.
+  bigtype(ctx, d, c) {
+    ctx.fillStyle = c.bg;
+    ctx.fillRect(0, 0, 1080, d.H);
+    ctx.fillStyle = withAlpha(d.hi || c.accent, 0.12);
+    ctx.beginPath();
+    ctx.arc(980, 160, 260, 0, Math.PI * 2);
+    ctx.arc(80, d.H - 260, 220, 0, Math.PI * 2);
+    ctx.fill();
+    drawTop(ctx, d, c, { size: 0.95 });
+    const y = textBlock(ctx, d, 540, d.story ? 560 : 300, { colors: c, headColor: c.ink, hiColor: d.hi, scale: d.story ? 1.4 : 1.3, maxW: 960 });
+    const barY = drawBar(ctx, d, c, { dark: false });
+    drawPill(ctx, d, c, Math.min(y + 40, barY - 120));
+  },
   hero(ctx, d, c) {
     const ph = d.story ? 1320 : 900;
     photoIn(ctx, d.photo, 0, 0, 1080, ph, (x) => x.rect(0, 0, 1080, ph));
@@ -2407,6 +2638,8 @@ function designInputs() {
     badge: $('#dBadge').value.trim(),
     contact: [b.phone, b.website].filter(Boolean).join('  ·  '),
     style: $('#dStyle').value,
+    fontKey: $('#dFont').value,
+    hi: $('#dHi').value,
   };
 }
 
@@ -2416,7 +2649,10 @@ async function drawDesign(canvas, template = dTemplate, inputs = null) {
   const i = inputs || designInputs();
   const ctx = canvas.getContext('2d');
   const c = palette(i.b, i.style);
-  const d = { ...i, H, story: H > 1500, photo: dPhotoBitmap, photo2: dPhoto2Bitmap, logo: await wsLogo(i.w), wsName: i.w?.name || '' };
+  const tpl = TEMPLATES.find((t) => t.id === template) || {};
+  let fontKey = i.fontKey !== 'auto' ? i.fontKey : tpl.font || (hasMalayalam(`${i.head} ${i.accentLine}`) ? 'rounded' : 'classic');
+  await loadFont(fontKey);
+  const d = { ...i, H, story: H > 1500, photo: dPhotoBitmap, photo2: dPhoto2Bitmap, logo: await wsLogo(i.w), wsName: i.w?.name || '', font: FONTS[fontKey] };
   ctx.save();
   ctx.setTransform(W / 1080, 0, 0, W / 1080, 0, 0);
   ctx.fillStyle = c.bg;
@@ -2508,7 +2744,11 @@ $('#dPhoto2').addEventListener('change', async (e) => {
   dPhoto2Bitmap = await createImageBitmap(f);
   drawDesigns();
 });
-['dClient', 'dStyle', 'dKicker', 'dHead', 'dAccent', 'dSub', 'dCta', 'dBadge'].forEach((id) => $('#' + id).addEventListener('input', () => drawDesigns()));
+$('#dClient').addEventListener('change', () => {
+  const w = workspaces.find((x) => x.id === $('#dClient').value);
+  if (w?.brand.accent) $('#dHi').value = w.brand.accent;
+});
+['dClient', 'dStyle', 'dFont', 'dHi', 'dKicker', 'dHead', 'dAccent', 'dSub', 'dCta', 'dBadge'].forEach((id) => $('#' + id).addEventListener('input', () => drawDesigns()));
 
 async function useDesign(asStory) {
   await drawDesign($('#dPost'));
