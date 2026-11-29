@@ -414,6 +414,7 @@ function resetForm(form) {
   clearFile();
   renderChannelPicker();
   $('#capCount').textContent = '0 / 2200';
+  applyDefaults();
   updateWhen();
 }
 
@@ -771,7 +772,17 @@ function updateWhen() {
   if (mode === 'schedule') {
     const input = $('#scheduleAt');
     input.min = toLocalInput(new Date());
-    if (!input.value || new Date(input.value) < new Date()) input.value = toLocalInput(quickTimes()[0][1]);
+    if (!input.value || new Date(input.value) < new Date()) {
+      // The usual posting time from Settings: today if still ahead, else tomorrow.
+      const [h, m] = String(window.__postTime || '').split(':').map(Number);
+      let at = quickTimes()[0][1];
+      if (Number.isFinite(h)) {
+        at = new Date();
+        at.setHours(h, m || 0, 0, 0);
+        if (at < new Date()) at.setDate(at.getDate() + 1);
+      }
+      input.value = toLocalInput(at);
+    }
     $('#quickTimes').innerHTML = quickTimes()
       .map(([label, d]) => `<button type="button" data-at="${toLocalInput(d)}">${label}</button>`)
       .join('');
@@ -3412,6 +3423,114 @@ $('#pushTest').addEventListener('click', async () => {
   toast(r.ok ? tr('Test notification അയച്ചു', 'Test notification sent') : j.error || 'Failed', !r.ok);
 });
 
+// =====================================================================
+//  Settings page (tabs)
+// =====================================================================
+function openSettings(tab) {
+  const t = ['account', 'notify', 'team', 'publishing', 'connections'].includes(tab) ? tab : document.querySelector('[data-stab-btn].on')?.dataset.stabBtn || 'account';
+  $$('[data-stab-btn]').forEach((b) => b.classList.toggle('on', b.dataset.stabBtn === t));
+  $$('[data-view="settings"] [data-stab]').forEach((c) => (c.dataset.hide = c.dataset.stab === t ? '' : '1'));
+  if (t === 'account') loadAccount();
+  if (t === 'notify') {
+    loadAlerts();
+    renderPushState();
+  }
+  if (t === 'team') loadTeam();
+  if (t === 'publishing') {
+    loadSlots();
+    loadDefaults().then(loadDefaultsForm);
+    loadCronInfo();
+  }
+  if (t === 'connections') {
+    loadConnector();
+    loadStorage();
+  }
+}
+$('#stabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-stab-btn]');
+  if (b) location.hash = `#settings/${b.dataset.stabBtn}`;
+});
+
+async function loadAccount() {
+  const a = await apiFetch('/api/account').then((r) => r.json()).catch(() => null);
+  if (!a) return;
+  const f = $('#accForm');
+  f.name.value = a.name;
+  f.email.value = a.email;
+  $('#accRole').textContent = a.isOwner ? 'Owner' : a.role === 'owner' ? '' : a.role;
+}
+$('#accForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = await apiFetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: e.target.name.value }) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(j.error || 'Could not save', true);
+  toast(tr('Save ചെയ്തു', 'Saved'));
+  loadStatus().catch(() => {});
+});
+$('#pwForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const res = await apiFetch('/api/account/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ current: f.current.value, next: f.next.value }) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(j.error || 'Could not change', true);
+  f.reset();
+  toast(tr('Password മാറ്റി', 'Password changed'));
+});
+
+// Composer defaults (applied to every new post).
+let defaults = { ytPrivacy: 'public', ytCategory: '22', aiLang: 'mix', postTime: '19:00' };
+async function loadDefaults() {
+  defaults = await apiFetch('/api/settings/defaults').then((r) => (r.ok ? r.json() : defaults)).catch(() => defaults);
+  applyDefaults();
+}
+function applyDefaults() {
+  window.__postTime = defaults.postTime;
+  const f = $('#form');
+  if (f.privacy) f.privacy.value = defaults.ytPrivacy;
+  if (f.ytCategory) f.ytCategory.value = defaults.ytCategory;
+  $('#aiLang').value = defaults.aiLang;
+}
+function loadDefaultsForm() {
+  const f = $('#defForm');
+  f.ytPrivacy.value = defaults.ytPrivacy;
+  f.ytCategory.value = defaults.ytCategory;
+  f.aiLang.value = defaults.aiLang;
+  f.postTime.value = defaults.postTime;
+}
+$('#defForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const res = await apiFetch('/api/settings/defaults', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ytPrivacy: f.ytPrivacy.value, ytCategory: f.ytCategory.value, aiLang: f.aiLang.value, postTime: f.postTime.value }),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(j.error || 'Could not save', true);
+  defaults = j;
+  applyDefaults();
+  toast(tr('Defaults save ചെയ്തു', 'Defaults saved'));
+});
+setTimeout(loadDefaults, 600);
+
+// Storage (owner only).
+async function loadStorage() {
+  const card = $('#storageCard');
+  const s = await apiFetch('/api/storage').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  card.hidden = !s;
+  if (!s) return;
+  const pct = s.limit ? Math.min(100, (s.bytes / s.limit) * 100) : 0;
+  $('#storBar').style.width = `${pct.toFixed(1)}%`;
+  $('#storText').textContent = `${mb(s.bytes)} / ${mb(s.limit)} · ${s.files} ${tr('files', 'files')}`;
+}
+$('#storClean').addEventListener('click', async () => {
+  const r = await apiFetch('/api/storage/cleanup', { method: 'POST' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'Failed', true);
+  toast(tr(`വൃത്തിയാക്കി: ${j.orphans + j.expired} files`, `Cleaned up ${j.orphans + j.expired} files`));
+  loadStorage();
+});
+
 async function loadIdeas() {
   try {
     ideas = await apiFetch('/api/ideas').then((r) => r.json());
@@ -3777,7 +3896,7 @@ function preselectChannel(id) {
 }
 
 // ---------- navigation ----------
-const VIEW_NAMES = ['create', 'queue', 'calendar', 'posted', 'ideas', 'analytics', 'channels', 'channel', 'bio', 'auto', 'plan'];
+const VIEW_NAMES = ['create', 'queue', 'calendar', 'posted', 'ideas', 'analytics', 'channels', 'channel', 'bio', 'auto', 'plan', 'settings'];
 function showView(hash) {
   let name = hash;
   let arg = null;
@@ -3801,11 +3920,7 @@ function showView(hash) {
   $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === name));
   renderSideChannels();
   if (['queue', 'calendar', 'posted', 'channel'].includes(name)) loadJobs();
-  if (name === 'channels') {
-    loadAlerts();
-    loadStatus().catch(() => {});
-    loadConnector();
-  }
+  if (name === 'channels') loadStatus().catch(() => {});
   if (name === 'channel') renderChannelView();
   if (name === 'calendar') {
     renderCalFilter();
@@ -3817,13 +3932,10 @@ function showView(hash) {
   if (name === 'plan') loadPlan();
   if (name === 'queue') renderFestivals();
   if (name === 'analytics') renderReportForm();
-  if (name === 'channels') {
-    loadTeam();
-    renderPushState();
-  }
+  if (name === 'settings') openSettings(arg);
   if (name === 'queue') loadSlots();
   if (name === 'analytics') loadAnalytics();
-  if (name === 'queue') loadCronInfo();
+
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 window.addEventListener('hashchange', () => showView(location.hash.slice(1)));

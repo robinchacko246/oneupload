@@ -267,7 +267,7 @@ async function teamFor(userId) {
   return team;
 }
 // Editors make drafts only; admins can do everything except team and billing.
-const EDITOR_ALLOWED = [/^\/api\/(upload|blob-upload|ai\/caption|ideas|logout|team\/leave|push\/(subscribe|unsubscribe|test))$/, /^\/api\/ideas\/[^/]+\/delete$/, /^\/api\/jobs\/[^/]+\/edit$/];
+const EDITOR_ALLOWED = [/^\/api\/(upload|blob-upload|ai\/caption|ideas|logout|team\/leave|account|account\/password|push\/(subscribe|unsubscribe|test))$/, /^\/api\/ideas\/[^/]+\/delete$/, /^\/api\/jobs\/[^/]+\/edit$/];
 function roleBlock(req) {
   if (req.role === 'owner') return null;
   const isTeamOrBilling = /^\/api\/(team|billing)(\/|$)/.test(req.path) && !/^\/api\/team\/(leave|me)$/.test(req.path);
@@ -2021,6 +2021,57 @@ app.post(
     if (!n.email) throw httpError(400, 'Save an email address first');
     await sendEmail(n.email, '✅ One Upload alerts are working', ['This is a test alert from One Upload.', 'You will get an email when a post fails or a channel login stops working.'], config.baseUrl);
     res.json({ ok: true });
+  }),
+);
+
+// ---------- account (the logged-in person, also when working in a team) ----------
+app.get(
+  '/api/account',
+  asyncRoute(async (req, res) => {
+    const u = await db.getUser(req.actorId);
+    res.json({ name: u?.name || '', email: u?.email || '', isOwner: Boolean(u?.isOwner), role: req.role });
+  }),
+);
+app.post(
+  '/api/account',
+  asyncRoute(async (req, res) => {
+    const name = String(req.body?.name || '').trim().slice(0, 80);
+    if (!name) throw httpError(400, 'Enter your name');
+    await db.setUserName(req.actorId, name);
+    res.json({ ok: true, name });
+  }),
+);
+app.post(
+  '/api/account/password',
+  asyncRoute(async (req, res) => {
+    const { current = '', next = '' } = req.body || {};
+    const u = await db.getUser(req.actorId);
+    if (!u || !verifyPassword(String(current), u.passwordHash)) {
+      await slow();
+      throw httpError(400, tr(req, 'ഇപ്പോഴത്തെ password തെറ്റാണ്', 'The current password is wrong'));
+    }
+    if (String(next).length < 8) throw httpError(400, tr(req, 'പുതിയ password കുറഞ്ഞത് 8 അക്ഷരം വേണം', 'The new password must be at least 8 characters'));
+    await db.setPasswordHash(req.actorId, hashPassword(String(next)));
+    res.json({ ok: true });
+  }),
+);
+
+// ---------- composer defaults ----------
+app.get(
+  '/api/settings/defaults',
+  asyncRoute(async (req, res) => res.json({ ytPrivacy: 'public', ytCategory: '22', aiLang: 'mix', postTime: '19:00', ...((await db.getSettings(req.userId)).defaults || {}) })),
+);
+app.post(
+  '/api/settings/defaults',
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const defaults = {
+      ytPrivacy: ['public', 'unlisted', 'private'].includes(b.ytPrivacy) ? b.ytPrivacy : 'public',
+      ytCategory: /^\d{1,3}$/.test(String(b.ytCategory || '')) ? String(b.ytCategory) : '22',
+      aiLang: ['mix', 'en', 'ml'].includes(b.aiLang) ? b.aiLang : 'mix',
+      postTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(b.postTime || '')) ? b.postTime : '19:00',
+    };
+    res.json((await db.saveSettings(req.userId, { defaults })).defaults);
   }),
 );
 

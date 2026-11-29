@@ -592,3 +592,13 @@ export async function deletePushSub(endpoint) {
 export async function usersWithPush() {
   return (await q('SELECT DISTINCT p.user_id AS id, u.email, u.settings FROM push_subs p JOIN users u ON u.id = p.user_id')).map((r) => ({ id: r.id, email: r.email, settings: r.settings || {} }));
 }
+
+// ---------------- account ----------------
+
+export async function setUserName(id, name) {
+  await q('UPDATE users SET name = $2 WHERE id = $1', [id, name]);
+}
+
+export async function setPasswordHash(id, hash) {
+  await q('UPDATE users SET password_hash = $2 WHERE id = $1', [id, hash]);
+}

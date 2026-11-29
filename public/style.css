@@ -1259,3 +1259,12 @@ body.role-member #teamCard, body.role-member a[href="#plan"] { display: none !im
 .plan.on { border-color: var(--accent, #8b5cf6); box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.25); }
 .plan .price { font-size: 28px; font-weight: 800; }
 .plan .price small { font-size: 13px; font-weight: 500; opacity: .7; }
+
+/* ---------- settings ---------- */
+[data-view="settings"] [data-stab][data-hide="1"] { display: none !important; }
+.stabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.stabs button { padding: 9px 14px; border-radius: 999px; border: 1px solid var(--line, #2a2a2a); background: transparent; color: inherit; font-weight: 600; cursor: pointer; }
+.stabs button.on { background: var(--accent, #8b5cf6); border-color: var(--accent, #8b5cf6); color: #fff; }
+.lang-switch.big button { padding: 10px 18px; font-size: 15px; }
+.meter { height: 10px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; margin: 6px 0 8px; }
+.meter i { display: block; height: 100%; background: var(--accent, #8b5cf6); width: 0; }

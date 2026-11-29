@@ -51,6 +51,9 @@
       <a href="#bio" data-view="bio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Link in bio
       </a>
+      <a href="#settings" data-view="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings
+      </a>
       <a href="#plan" data-view="plan">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>Plan
       </a>
@@ -271,37 +274,12 @@
       <div id="festList" class="fest-list"></div>
     </section>
     <section class="card">
-      <div class="card-title"><h2>Queue times</h2><span class="ml" data-en="for “Queue” posts">“Queue” posts-ന്</span></div>
-      <p class="muted" data-en="Posts added with “Queue” go to the next free time below (every day).">“Queue” തിരഞ്ഞെടുത്ത posts താഴെയുള്ള സമയങ്ങളിൽ അടുത്ത ഒഴിവുള്ളതിൽ പോകും (എല്ലാ ദിവസവും).</p>
-      <form id="slotForm" class="slot-form">
-        <div id="slotList" class="slot-list"></div>
-        <input class="text" type="time" id="slotNew" value="19:00" />
-        <button class="btn small" type="button" id="slotAdd">＋ Add time</button>
-        <button class="btn small" type="submit">Save</button>
-      </form>
-    </section>
-    <section class="card">
       <div class="card-title"><h2>Queue</h2><span class="ml">Schedule ചെയ്തവ</span></div>
       <div id="queueList" class="queue"></div>
     </section>
     <section class="card">
       <div class="card-title"><h2>Drafts</h2><span class="ml">പിന്നീട് post ചെയ്യാൻ</span></div>
       <div id="draftList" class="jobs"></div>
-    </section>
-    <section class="card timer-card">
-      <details id="timerBox">
-        <summary>⏰ Auto-posting timer <span class="muted" id="timerHint">(cron-job.org setup)</span></summary>
-        <div class="timer-body">
-          <p data-en="To publish scheduled posts on time, set <b>cron-job.org</b> to call this link every 10 minutes. Due posts also go out whenever the app is opened.">Schedule ചെയ്ത post കൃത്യ സമയത്ത് പോവാൻ <b>cron-job.org</b>-ൽ ഈ link ഓരോ 10 മിനിറ്റിലും വിളിക്കാൻ set ചെയ്യൂ. App തുറക്കുമ്പോഴും due ആയ posts പോവും.</p>
-          <div class="copy-row"><input class="text" id="cronUrl" readonly /><button class="btn small" id="copyCron">Copy</button></div>
-          <ol>
-            <li data-en="Create a free account on cron-job.org and log in">cron-job.org-ൽ free account ഉണ്ടാക്കി login ചെയ്യൂ</li>
-            <li data-en="<b>Create cronjob</b> → paste the link above as the URL"><b>Create cronjob</b> → URL-ൽ മുകളിലെ link paste ചെയ്യൂ</li>
-            <li>Schedule: <b>Every 10 minutes</b> → <b>Create</b></li>
-          </ol>
-          <p class="muted" data-en="Treat this link like a password; do not share it.">ഈ link password പോലെയാണ്, ആർക്കും കൊടുക്കരുത്.</p>
-        </div>
-      </details>
     </section>
   </main>
 
@@ -330,6 +308,141 @@
         <button class="btn" type="submit">💡 Save idea</button>
       </form>
       <div id="ideaList" class="ideas"></div>
+    </section>
+  </main>
+
+  <!-- SETTINGS -->
+  <main class="page view" data-view="settings" hidden>
+    <section class="card settings-head">
+      <div class="card-title"><h2>Settings</h2></div>
+      <div class="stabs" id="stabs">
+        <button type="button" data-stab-btn="account" class="on" data-en="Account">Account</button>
+        <button type="button" data-stab-btn="notify" data-en="Notifications">Notifications</button>
+        <button type="button" data-stab-btn="team">Team</button>
+        <button type="button" data-stab-btn="publishing" data-en="Publishing">Publishing</button>
+        <button type="button" data-stab-btn="connections" data-en="Connections & storage">Connections &amp; storage</button>
+      </div>
+    </section>
+    <section data-stab="account" class="card">
+      <div class="card-title"><h2>Account</h2><span class="ml" id="accRole"></span></div>
+      <form id="accForm" class="bio-form">
+        <label class="group"><span class="label" data-en="Your name">നിങ്ങളുടെ പേര്</span><input class="text" name="name" maxlength="80" /></label>
+        <label class="group"><span class="label">Email</span><input class="text" name="email" disabled /></label>
+        <div class="actions" style="justify-content:flex-start"><button type="submit" class="btn">Save</button></div>
+      </form>
+    </section>
+    <section data-stab="account" class="card">
+      <div class="card-title"><h2 data-en="Change password">Password മാറ്റുക</h2></div>
+      <form id="pwForm" class="bio-form">
+        <div class="bio-two">
+          <label class="group"><span class="label" data-en="Current password">ഇപ്പോഴത്തെ password</span><input class="text" type="password" name="current" autocomplete="current-password" /></label>
+          <label class="group"><span class="label" data-en="New password (8+ characters)">പുതിയ password (8+ അക്ഷരം)</span><input class="text" type="password" name="next" autocomplete="new-password" minlength="8" /></label>
+        </div>
+        <div class="actions" style="justify-content:flex-start"><button type="submit" class="btn" data-en="Change password">Password മാറ്റുക</button></div>
+      </form>
+    </section>
+    <section data-stab="account" class="card">
+      <div class="card-title"><h2 data-en="Language">ഭാഷ</h2></div>
+      <p class="muted" data-en="The language of the app's buttons and messages.">App-ലെ buttons-ന്റെയും messages-ന്റെയും ഭാഷ.</p>
+      <div class="lang-switch big" role="group" aria-label="Language"><button type="button" data-lang="en">English</button><button type="button" data-lang="ml">മലയാളം</button></div>
+    </section>
+    <section data-stab="notify" class="card">
+      <div class="card-title"><h2>Email alerts</h2><span class="ml" data-en="post failed · login stopped">post fail · login പോയി</span></div>
+      <form id="alertForm" class="bio-form">
+        <p class="muted" id="alertOff" hidden data-en="Email sending is not set up yet: add RESEND_API_KEY in Vercel (free at resend.com).">Email അയക്കാൻ ഇതുവരെ set up ചെയ്തിട്ടില്ല: Vercel-ൽ RESEND_API_KEY ചേർക്കണം (resend.com-ൽ free).</p>
+        <label class="bio-check"><input type="checkbox" name="on" /> <span data-en="Send me email alerts">Email alerts അയക്കുക</span></label>
+        <label class="group"><span class="label">Email</span><input class="text" type="email" name="email" maxlength="200" /></label>
+        <label class="bio-check"><input type="checkbox" name="failed" checked /> <span data-en="When a post fails (after automatic retries)">Post fail ആയാൽ (auto retry കഴിഞ്ഞിട്ടും)</span></label>
+        <label class="bio-check"><input type="checkbox" name="login" checked /> <span data-en="When a channel login stops working (checked every 3 hours)">Channel login പോയാൽ (3 മണിക്കൂറിൽ ഒരിക്കൽ നോക്കും)</span></label>
+        <div class="actions">
+          <button type="button" class="btn" id="alertTest" data-en="Send test email">Test email അയക്കൂ</button>
+          <button type="submit" class="btn-primary" style="width:auto;padding:12px 26px">Save</button>
+        </div>
+      </form>
+    </section>
+    <section data-stab="notify" class="card">
+      <div class="card-title"><h2 data-en="Phone app">Phone app</h2><span class="ml" data-en="install · notifications">install · notifications</span></div>
+      <p class="muted" data-en="Install One Upload on your phone's home screen and get a notification when a post fails or a login stops working. On iPhone: Share → Add to Home Screen first, then open it from there.">One Upload phone home screen-ൽ install ചെയ്യാം. Post fail ആയാലോ login പോയാലോ notification വരും. iPhone-ൽ: Share → Add to Home Screen ചെയ്ത് അവിടെ നിന്ന് തുറന്ന ശേഷം notifications ഓണാക്കൂ.</p>
+      <div class="actions" style="justify-content:flex-start">
+        <button type="button" class="btn" id="appInstall" hidden data-en="📲 Install app">📲 App install ചെയ്യൂ</button>
+        <button type="button" class="btn" id="pushOn" data-en="🔔 Turn on notifications">🔔 Notifications ഓണാക്കൂ</button>
+        <button type="button" class="btn ghost" id="pushTest" hidden data-en="Send test">Test അയക്കൂ</button>
+      </div>
+      <small class="muted" id="pushState"></small>
+    </section>
+    <section data-stab="team" class="card" id="teamCard">
+      <div class="card-title"><h2>Team</h2><span class="ml" data-en="staff who help you">സഹായിക്കുന്ന staff</span></div>
+      <p class="muted" data-en="Editors can make drafts (with AI captions and designs); you or an admin publish them. Admins can do everything except team and plan.">Editors-ന് drafts ഉണ്ടാക്കാം (AI caption, design ഉൾപ്പെടെ); നിങ്ങളോ admin-ഓ ആണ് publish ചെയ്യുക. Admins-ന് team, plan ഒഴികെ എല്ലാം ചെയ്യാം.</p>
+      <div class="bio-two">
+        <select class="text" id="invRole"><option value="editor">Editor (drafts only)</option><option value="admin">Admin</option></select>
+        <button type="button" class="btn" id="invMake" data-en="Create invite link">Invite link ഉണ്ടാക്കൂ</button>
+      </div>
+      <div id="teamList" class="bio-list"></div>
+    </section>
+    <section data-stab="publishing" class="card">
+      <div class="card-title"><h2 data-en="Composer defaults">Composer defaults</h2></div>
+      <p class="muted" data-en="Used for every new post. You can still change them per post.">ഓരോ പുതിയ post-നും ഇവ ആദ്യമേ set ആകും. Post-ൽ വേണമെങ്കിൽ മാറ്റാം.</p>
+      <form id="defForm" class="bio-form">
+        <div class="bio-two">
+          <label class="group"><span class="label" data-en="Usual posting time (Schedule)">സാധാരണ post സമയം (Schedule)</span><input class="text" type="time" name="postTime" value="19:00" /></label>
+          <label class="group"><span class="label" data-en="AI caption language">AI caption ഭാഷ</span>
+            <select class="text" name="aiLang"><option value="mix">Malayalam + English</option><option value="en">English</option><option value="ml">Malayalam</option></select></label>
+        </div>
+        <div class="bio-two">
+          <label class="group"><span class="label">YouTube visibility</span>
+            <select class="text" name="ytPrivacy"><option value="public">Public</option><option value="unlisted">Unlisted</option><option value="private">Private</option></select></label>
+          <label class="group"><span class="label">YouTube category</span>
+            <select class="text" name="ytCategory"><option value="22">People &amp; Blogs</option><option value="19">Travel &amp; Events</option><option value="26">Howto &amp; Style</option><option value="24">Entertainment</option><option value="1">Film &amp; Animation</option><option value="10">Music</option><option value="17">Sports</option><option value="23">Comedy</option><option value="27">Education</option><option value="28">Science &amp; Technology</option></select></label>
+        </div>
+        <div class="actions" style="justify-content:flex-start"><button type="submit" class="btn">Save</button></div>
+      </form>
+    </section>
+    <section data-stab="publishing" class="card">
+      <div class="card-title"><h2>Queue times</h2><span class="ml" data-en="for “Queue” posts">“Queue” posts-ന്</span></div>
+      <p class="muted" data-en="Posts added with “Queue” go to the next free time below (every day).">“Queue” തിരഞ്ഞെടുത്ത posts താഴെയുള്ള സമയങ്ങളിൽ അടുത്ത ഒഴിവുള്ളതിൽ പോകും (എല്ലാ ദിവസവും).</p>
+      <form id="slotForm" class="slot-form">
+        <div id="slotList" class="slot-list"></div>
+        <input class="text" type="time" id="slotNew" value="19:00" />
+        <button class="btn small" type="button" id="slotAdd">＋ Add time</button>
+        <button class="btn small" type="submit">Save</button>
+      </form>
+    </section>
+    <section data-stab="publishing" class="card timer-card">
+      <details id="timerBox">
+        <summary>⏰ Auto-posting timer <span class="muted" id="timerHint">(cron-job.org setup)</span></summary>
+        <div class="timer-body">
+          <p data-en="To publish scheduled posts on time, set <b>cron-job.org</b> to call this link every 10 minutes. Due posts also go out whenever the app is opened.">Schedule ചെയ്ത post കൃത്യ സമയത്ത് പോവാൻ <b>cron-job.org</b>-ൽ ഈ link ഓരോ 10 മിനിറ്റിലും വിളിക്കാൻ set ചെയ്യൂ. App തുറക്കുമ്പോഴും due ആയ posts പോവും.</p>
+          <div class="copy-row"><input class="text" id="cronUrl" readonly /><button class="btn small" id="copyCron">Copy</button></div>
+          <ol>
+            <li data-en="Create a free account on cron-job.org and log in">cron-job.org-ൽ free account ഉണ്ടാക്കി login ചെയ്യൂ</li>
+            <li data-en="<b>Create cronjob</b> → paste the link above as the URL"><b>Create cronjob</b> → URL-ൽ മുകളിലെ link paste ചെയ്യൂ</li>
+            <li>Schedule: <b>Every 10 minutes</b> → <b>Create</b></li>
+          </ol>
+          <p class="muted" data-en="Treat this link like a password; do not share it.">ഈ link password പോലെയാണ്, ആർക്കും കൊടുക്കരുത്.</p>
+        </div>
+      </details>
+    </section>
+    <section data-stab="connections" class="card connector-card">
+      <div class="card-title"><h2>Claude connector</h2><span class="ml">Claude-ൽ നിന്ന് post ചെയ്യാൻ</span></div>
+      <p class="muted" data-en="Connect One Upload to Claude, then just ask: “Schedule this reel on Nala Restaurant’s Instagram tomorrow at 7 pm”. Claude can list your channels, create and schedule posts from video / photo links, change or cancel scheduled posts and read analytics.">One Upload Claude-മായി connect ചെയ്താൽ, “നാളെ 7 മണിക്ക് Nala Restaurant-ന്റെ Instagram-ൽ ഈ reel schedule ചെയ്യ്” എന്ന് Claude-നോട് പറഞ്ഞാൽ മതി. Channels കാണാനും, video / photo link-ൽ നിന്ന് post ഉണ്ടാക്കാനും schedule ചെയ്യാനും, schedule മാറ്റാനും cancel ചെയ്യാനും, analytics കാണാനും Claude-ന് പറ്റും.</p>
+      <div class="copy-row" id="connectorRow" hidden><input class="text" id="connectorUrl" readonly /><button class="btn small" id="copyConnector">Copy</button></div>
+      <p class="muted" id="connectorNote"></p>
+      <div class="connector-actions">
+        <button class="btn" id="makeConnector" data-en="Create connector link">Connector link ഉണ്ടാക്കൂ</button>
+        <button class="btn ghost" id="revokeConnector" hidden data-en="Turn off">Off ചെയ്യൂ</button>
+      </div>
+      <ol class="muted connector-steps">
+        <li data-en="In Claude: Settings → Connectors → <b>Add custom connector</b>.">Claude-ൽ: Settings → Connectors → <b>Add custom connector</b>.</li>
+        <li data-en="Name: <b>One Upload</b> · URL: paste the link above → <b>Add</b>.">Name: <b>One Upload</b> · URL: മുകളിലെ link paste ചെയ്യൂ → <b>Add</b>.</li>
+        <li data-en="Treat the link like a password. Creating a new link turns the old one off.">ഈ link password പോലെയാണ്. പുതിയ link ഉണ്ടാക്കിയാൽ പഴയത് പ്രവർത്തിക്കില്ല.</li>
+      </ol>
+    </section>
+    <section data-stab="connections" class="card" id="storageCard" hidden>
+      <div class="card-title"><h2>Storage</h2><span class="ml">Vercel Blob</span></div>
+      <div class="meter"><i id="storBar"></i></div>
+      <p class="muted" id="storText"></p>
+      <p class="muted" data-en="Posted media is deleted automatically. Failed posts keep theirs for 24 hours (for Retry); leftovers are cleaned every hour.">Post ആയ media തനിയെ delete ആകും. Fail ആയവ 24 മണിക്കൂർ (Retry-ക്ക്) സൂക്ഷിക്കും; ബാക്കിയുള്ളവ മണിക്കൂറിൽ ഒരിക്കൽ വൃത്തിയാക്കും.</p>
+      <div class="actions" style="justify-content:flex-start"><button type="button" class="btn" id="storClean" data-en="Clean up now">ഇപ്പോൾ വൃത്തിയാക്കൂ</button></div>
     </section>
   </main>
 
@@ -456,39 +569,6 @@
       </div>
     </section>
     <section class="card">
-      <div class="card-title"><h2 data-en="Phone app">Phone app</h2><span class="ml" data-en="install · notifications">install · notifications</span></div>
-      <p class="muted" data-en="Install One Upload on your phone's home screen and get a notification when a post fails or a login stops working. On iPhone: Share → Add to Home Screen first, then open it from there.">One Upload phone home screen-ൽ install ചെയ്യാം. Post fail ആയാലോ login പോയാലോ notification വരും. iPhone-ൽ: Share → Add to Home Screen ചെയ്ത് അവിടെ നിന്ന് തുറന്ന ശേഷം notifications ഓണാക്കൂ.</p>
-      <div class="actions" style="justify-content:flex-start">
-        <button type="button" class="btn" id="appInstall" hidden data-en="📲 Install app">📲 App install ചെയ്യൂ</button>
-        <button type="button" class="btn" id="pushOn" data-en="🔔 Turn on notifications">🔔 Notifications ഓണാക്കൂ</button>
-        <button type="button" class="btn ghost" id="pushTest" hidden data-en="Send test">Test അയക്കൂ</button>
-      </div>
-      <small class="muted" id="pushState"></small>
-    </section>
-    <section class="card" id="teamCard">
-      <div class="card-title"><h2>Team</h2><span class="ml" data-en="staff who help you">സഹായിക്കുന്ന staff</span></div>
-      <p class="muted" data-en="Editors can make drafts (with AI captions and designs); you or an admin publish them. Admins can do everything except team and plan.">Editors-ന് drafts ഉണ്ടാക്കാം (AI caption, design ഉൾപ്പെടെ); നിങ്ങളോ admin-ഓ ആണ് publish ചെയ്യുക. Admins-ന് team, plan ഒഴികെ എല്ലാം ചെയ്യാം.</p>
-      <div class="bio-two">
-        <select class="text" id="invRole"><option value="editor">Editor (drafts only)</option><option value="admin">Admin</option></select>
-        <button type="button" class="btn" id="invMake" data-en="Create invite link">Invite link ഉണ്ടാക്കൂ</button>
-      </div>
-      <div id="teamList" class="bio-list"></div>
-    </section>
-    <section class="card">
-      <div class="card-title"><h2>Email alerts</h2><span class="ml" data-en="post failed · login stopped">post fail · login പോയി</span></div>
-      <form id="alertForm" class="bio-form">
-        <p class="muted" id="alertOff" hidden data-en="Email sending is not set up yet: add RESEND_API_KEY in Vercel (free at resend.com).">Email അയക്കാൻ ഇതുവരെ set up ചെയ്തിട്ടില്ല: Vercel-ൽ RESEND_API_KEY ചേർക്കണം (resend.com-ൽ free).</p>
-        <label class="bio-check"><input type="checkbox" name="on" /> <span data-en="Send me email alerts">Email alerts അയക്കുക</span></label>
-        <label class="group"><span class="label">Email</span><input class="text" type="email" name="email" maxlength="200" /></label>
-        <label class="bio-check"><input type="checkbox" name="failed" checked /> <span data-en="When a post fails (after automatic retries)">Post fail ആയാൽ (auto retry കഴിഞ്ഞിട്ടും)</span></label>
-        <label class="bio-check"><input type="checkbox" name="login" checked /> <span data-en="When a channel login stops working (checked every 3 hours)">Channel login പോയാൽ (3 മണിക്കൂറിൽ ഒരിക്കൽ നോക്കും)</span></label>
-        <div class="actions">
-          <button type="button" class="btn" id="alertTest" data-en="Send test email">Test email അയക്കൂ</button>
-          <button type="submit" class="btn-primary" style="width:auto;padding:12px 26px">Save</button>
-        </div>
-      </form>
-    </section>
-    <section class="card">
       <div class="card-title"><h2>Clients</h2><button class="btn small" id="wsNew" type="button">＋ New client</button></div>
       <p class="muted" data-en="Group channels by client. Each client has a brand kit (logo, colours, contact, tone) used for designs, logos on photos/videos and AI captions.">Channels client തിരിച്ച് വെക്കാം. ഓരോ client-നും ഒരു brand kit (logo, colours, contact, tone): designs-നും, photos/videos-ലെ logo-ക്കും, AI captions-നും ഇത് ഉപയോഗിക്കും.</p>
       <div id="wsList" class="bio-list"></div>
@@ -536,21 +616,6 @@
     <section class="card">
       <div class="card-title"><h2>Your channels</h2><span class="ml">ചേർത്ത channels</span></div>
       <div id="channelList" class="channel-list"></div>
-    </section>
-    <section class="card connector-card">
-      <div class="card-title"><h2>Claude connector</h2><span class="ml">Claude-ൽ നിന്ന് post ചെയ്യാൻ</span></div>
-      <p class="muted" data-en="Connect One Upload to Claude, then just ask: “Schedule this reel on Nala Restaurant’s Instagram tomorrow at 7 pm”. Claude can list your channels, create and schedule posts from video / photo links, change or cancel scheduled posts and read analytics.">One Upload Claude-മായി connect ചെയ്താൽ, “നാളെ 7 മണിക്ക് Nala Restaurant-ന്റെ Instagram-ൽ ഈ reel schedule ചെയ്യ്” എന്ന് Claude-നോട് പറഞ്ഞാൽ മതി. Channels കാണാനും, video / photo link-ൽ നിന്ന് post ഉണ്ടാക്കാനും schedule ചെയ്യാനും, schedule മാറ്റാനും cancel ചെയ്യാനും, analytics കാണാനും Claude-ന് പറ്റും.</p>
-      <div class="copy-row" id="connectorRow" hidden><input class="text" id="connectorUrl" readonly /><button class="btn small" id="copyConnector">Copy</button></div>
-      <p class="muted" id="connectorNote"></p>
-      <div class="connector-actions">
-        <button class="btn" id="makeConnector" data-en="Create connector link">Connector link ഉണ്ടാക്കൂ</button>
-        <button class="btn ghost" id="revokeConnector" hidden data-en="Turn off">Off ചെയ്യൂ</button>
-      </div>
-      <ol class="muted connector-steps">
-        <li data-en="In Claude: Settings → Connectors → <b>Add custom connector</b>.">Claude-ൽ: Settings → Connectors → <b>Add custom connector</b>.</li>
-        <li data-en="Name: <b>One Upload</b> · URL: paste the link above → <b>Add</b>.">Name: <b>One Upload</b> · URL: മുകളിലെ link paste ചെയ്യൂ → <b>Add</b>.</li>
-        <li data-en="Treat the link like a password. Creating a new link turns the old one off.">ഈ link password പോലെയാണ്. പുതിയ link ഉണ്ടാക്കിയാൽ പഴയത് പ്രവർത്തിക്കില്ല.</li>
-      </ol>
     </section>
   </main>
 
