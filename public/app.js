@@ -297,10 +297,10 @@ const photoMode = () => picked.length > 1 || (picked.length === 1 && isImage(pic
 
 function takeFiles(files) {
   let list = [...files].filter((f) => isImage(f) || isVideo(f));
-  if (!list.length) return toast('Video അല്ലെങ്കിൽ photo തിരഞ്ഞെടുക്കൂ', true);
+  if (!list.length) return toast('Choose a video or photos', true);
   if (addingMore) list = [...picked, ...list];
   addingMore = false;
-  if (list.length > 10) toast('Carousel-ൽ പരമാവധി 10 items. ആദ്യത്തെ 10 എടുത്തു', true);
+  if (list.length > 10) toast('A carousel can have up to 10 items. The first 10 were kept.', true);
   picked = list.slice(0, 10);
   renderPicked();
 }

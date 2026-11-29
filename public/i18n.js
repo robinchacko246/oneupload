@@ -1,27 +1,32 @@
-// Language switch: English (default) or Malayalam. Loaded with `defer` before the page scripts,
-// so window.t() exists when they run and static text is swapped before anything renders on top.
+// The app is English only (the text lives in data-en attributes and in t('…', 'English')), and this
+// file also runs the light / dark theme switch. Loaded with `defer` before the page scripts.
 (() => {
-  const KEY = 'oneupload.lang';
-  const lang = localStorage.getItem(KEY) === 'ml' ? 'ml' : 'en';
-  window.LANG = lang;
-  document.documentElement.lang = lang;
+  window.LANG = 'en';
+  document.documentElement.lang = 'en';
   // The server reads this cookie to pick the language of its error messages.
-  document.cookie = `ou_lang=${lang}; path=/; max-age=31536000; samesite=lax`;
+  document.cookie = 'ou_lang=en; path=/; max-age=31536000; samesite=lax';
+  localStorage.removeItem('oneupload.lang');
 
-  /** t('മലയാളം text', 'English text') → the text for the current language. */
-  window.t = (ml, en) => (lang === 'en' ? en : ml);
+  /** t('മലയാളം', 'English') → the English text. */
+  window.t = (ml, en) => en;
 
-  window.setLang = (next) => {
-    localStorage.setItem(KEY, next);
-    location.reload();
+  document.querySelectorAll('[data-en]').forEach((el) => (el.innerHTML = el.dataset.en));
+  document.querySelectorAll('[data-en-ph]').forEach((el) => (el.placeholder = el.dataset.enPh));
+
+  // Theme: "light" (default) or "dark", remembered on this device.
+  const KEY = 'oneupload.theme';
+  const mark = () => {
+    const now = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    document.querySelectorAll('[data-theme-set]').forEach((b) => b.classList.toggle('on', b.dataset.themeSet === now));
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', now === 'dark' ? '#0b1220' : '#ffffff');
   };
-
-  if (lang === 'en') {
-    document.querySelectorAll('[data-en]').forEach((el) => (el.innerHTML = el.dataset.en));
-    document.querySelectorAll('[data-en-ph]').forEach((el) => (el.placeholder = el.dataset.enPh));
-  }
-  document.querySelectorAll('.lang-switch button').forEach((b) => {
-    b.classList.toggle('on', b.dataset.lang === lang);
-    b.addEventListener('click', () => b.dataset.lang !== lang && window.setLang(b.dataset.lang));
-  });
+  window.setTheme = (next) => {
+    const theme = next === 'dark' ? 'dark' : 'light';
+    localStorage.setItem(KEY, theme);
+    document.documentElement.dataset.theme = theme;
+    mark();
+    window.dispatchEvent(new CustomEvent('themechange', { detail: theme }));
+  };
+  document.querySelectorAll('[data-theme-set]').forEach((b) => b.addEventListener('click', () => window.setTheme(b.dataset.themeSet)));
+  mark();
 })();

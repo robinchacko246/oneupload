@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <script>document.documentElement.dataset.theme = localStorage.getItem("oneupload.theme") === "dark" ? "dark" : "light";</script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#ffffff" />
   <title>One Upload · YouTube + Instagram</title>
@@ -75,7 +76,7 @@
     <div class="side-foot">
       <span class="avatar-me" id="meAvatar">?</span>
       <span class="me-name" id="meName"></span>
-      <div class="lang-switch" role="group" aria-label="Language"><button type="button" data-lang="en">EN</button><button type="button" data-lang="ml">മല</button></div>
+      <div class="lang-switch theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-set="light" title="Light theme">☀️</button><button type="button" data-theme-set="dark" title="Dark theme">🌙</button></div>
       <button class="icon-btn" id="logout" title="Logout" aria-label="Logout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 17l5-5-5-5M20 12H9M12 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7"/></svg></button>
     </div>
   </aside>
@@ -95,7 +96,7 @@
   <main class="app view" data-view="create">
     <div class="col">
       <section class="card">
-        <div class="card-title"><h2>New post</h2><span class="ml">പുതിയ പോസ്റ്റ്</span></div>
+        <div class="card-title"><h2>New post</h2></div>
         <form id="form">
           <label class="drop" id="drop">
             <input type="file" id="video" accept="video/*,image/*" multiple />
@@ -238,7 +239,7 @@
       </section>
 
       <section class="card">
-        <div class="card-title"><h2>Coming up</h2><span class="ml">അടുത്ത posts</span></div>
+        <div class="card-title"><h2>Coming up</h2></div>
         <div id="upNext" class="jobs"><div class="skeleton"></div></div>
         <a class="btn small ghost more-btn" href="#queue">Open queue →</a>
       </section>
@@ -274,11 +275,11 @@
       <div id="festList" class="fest-list"></div>
     </section>
     <section class="card">
-      <div class="card-title"><h2>Queue</h2><span class="ml">Schedule ചെയ്തവ</span></div>
+      <div class="card-title"><h2>Queue</h2></div>
       <div id="queueList" class="queue"></div>
     </section>
     <section class="card">
-      <div class="card-title"><h2>Drafts</h2><span class="ml">പിന്നീട് post ചെയ്യാൻ</span></div>
+      <div class="card-title"><h2>Drafts</h2></div>
       <div id="draftList" class="jobs"></div>
     </section>
   </main>
@@ -302,7 +303,7 @@
   <!-- IDEAS -->
   <main class="page view" data-view="ideas" hidden>
     <section class="card">
-      <div class="card-title"><h2>Ideas</h2><span class="ml">ആശയങ്ങൾ</span></div>
+      <div class="card-title"><h2>Ideas</h2></div>
       <form id="ideaForm" class="idea-form">
         <textarea id="ideaText" rows="3" placeholder="പുതിയ reel ആശയം, caption, hashtags…" data-en-ph="New reel idea, caption, hashtags…"></textarea>
         <button class="btn" type="submit">💡 Save idea</button>
@@ -342,9 +343,9 @@
       </form>
     </section>
     <section data-stab="account" class="card">
-      <div class="card-title"><h2 data-en="Language">ഭാഷ</h2></div>
-      <p class="muted" data-en="The language of the app's buttons and messages.">App-ലെ buttons-ന്റെയും messages-ന്റെയും ഭാഷ.</p>
-      <div class="lang-switch big" role="group" aria-label="Language"><button type="button" data-lang="en">English</button><button type="button" data-lang="ml">മലയാളം</button></div>
+      <div class="card-title"><h2>Appearance</h2></div>
+      <p class="muted">Choose how One Upload looks on this device.</p>
+      <div class="lang-switch big theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-set="light">☀️ Light</button><button type="button" data-theme-set="dark">🌙 Dark</button></div>
     </section>
     <section data-stab="account" class="card danger-card">
       <div class="card-title"><h2 data-en="Delete account">Account delete ചെയ്യുക</h2></div>
@@ -431,7 +432,7 @@
       </details>
     </section>
     <section data-stab="connections" class="card connector-card">
-      <div class="card-title"><h2>Claude connector</h2><span class="ml">Claude-ൽ നിന്ന് post ചെയ്യാൻ</span></div>
+      <div class="card-title"><h2>Claude connector</h2></div>
       <p class="muted" data-en="Connect One Upload to Claude, then just ask: “Schedule this reel on Nala Restaurant’s Instagram tomorrow at 7 pm”. Claude can list your channels, create and schedule posts from video / photo links, change or cancel scheduled posts and read analytics.">One Upload Claude-മായി connect ചെയ്താൽ, “നാളെ 7 മണിക്ക് Nala Restaurant-ന്റെ Instagram-ൽ ഈ reel schedule ചെയ്യ്” എന്ന് Claude-നോട് പറഞ്ഞാൽ മതി. Channels കാണാനും, video / photo link-ൽ നിന്ന് post ഉണ്ടാക്കാനും schedule ചെയ്യാനും, schedule മാറ്റാനും cancel ചെയ്യാനും, analytics കാണാനും Claude-ന് പറ്റും.</p>
       <div class="copy-row" id="connectorRow" hidden><input class="text" id="connectorUrl" readonly /><button class="btn small" id="copyConnector">Copy</button></div>
       <p class="muted" id="connectorNote"></p>
@@ -572,7 +573,7 @@
   <!-- CHANNELS -->
   <main class="page view" data-view="channels" hidden>
     <section class="card">
-      <div class="card-title"><h2>Connect a channel</h2><span class="ml">പുതിയ channel ചേർക്കൂ</span></div>
+      <div class="card-title"><h2>Connect a channel</h2></div>
       <div class="connect-row">
         <a class="connect-tile" href="/auth/google">
           <span class="pi yt" data-icon="youtube"></span>
@@ -634,7 +635,7 @@
       </form>
     </section>
     <section class="card">
-      <div class="card-title"><h2>Your channels</h2><span class="ml">ചേർത്ത channels</span></div>
+      <div class="card-title"><h2>Your channels</h2></div>
       <div id="channelList" class="channel-list"></div>
     </section>
   </main>
@@ -655,7 +656,7 @@
   <!-- POSTED -->
   <main class="page view" data-view="posted" hidden>
       <section class="card" id="uploads">
-        <div class="card-title"><h2>Posted</h2><span class="ml">പോസ്റ്റ് ചെയ്തവ</span></div>
+        <div class="card-title"><h2>Posted</h2></div>
         <div class="tabs" id="tabs" role="tablist">
           <button class="tab active" data-tab="all" role="tab">All <span class="count" data-count="all">0</span></button>
           <button class="tab" data-tab="youtube" role="tab"><span class="pi yt mini" data-icon="youtube"></span>YouTube <span class="count" data-count="youtube">0</span></button>
