@@ -65,7 +65,8 @@ let status = {};
 let channels = []; // channels of the selected client (all when no client is selected)
 let allChannels = [];
 let workspaces = [];
-let currentWs = localStorage.getItem('oneupload.ws') || '';
+let currentWs = ''; // the client filter was replaced by client folders in the sidebar
+localStorage.removeItem('oneupload.ws');
 let channelHealth = {}; // channel id -> { ok, error } (is the login still working?)
 const chanById = (id) => allChannels.find((c) => c.id === id) || channels.find((c) => c.id === id);
 
@@ -1673,11 +1674,12 @@ function filterJobs(list) {
 }
 function renderWsSwitch() {
   const sel = $('#wsSwitch');
+  if (!sel) return;
   sel.parentElement.hidden = !workspaces.length;
   sel.innerHTML = `<option value="">${tr('എല്ലാ clients', 'All clients')}</option>` + workspaces.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
   sel.value = currentWs;
 }
-$('#wsSwitch').addEventListener('change', (e) => {
+$('#wsSwitch')?.addEventListener('change', (e) => {
   currentWs = e.target.value;
   localStorage.setItem('oneupload.ws', currentWs);
   refreshForWs();
@@ -3793,24 +3795,61 @@ let statsLoading = null;
 const targetOf = (j, id) => j.platforms?.[id];
 const chScheduled = (id) => allJobs.filter((j) => j.status === 'scheduled' && targetOf(j, id));
 
+// Sidebar channels, grouped in one folder per client (open / closed is remembered per device).
+const FOLDER_KEY = 'oneupload.closedFolders';
+const closedFolders = new Set(JSON.parse(localStorage.getItem(FOLDER_KEY) || '[]'));
+function sideChannelRow(c) {
+  const n = chScheduled(c.id).length;
+  const sub = c.platform === 'facebook' ? 'Facebook Page' : c.platform === 'youtube' ? 'YouTube' : c.info?.pageName ? `Instagram · ${c.info.pageName}` : 'Instagram';
+  const bad = channelHealth[c.id]?.ok === false;
+  const title = bad ? `Needs reconnecting: ${channelHealth[c.id].error}` : `${channelLabel(c)} · ${n} scheduled`;
+  return `<a class="side-ch ${c.id === currentCh && location.hash.startsWith('#ch/') ? 'active' : ''} ${bad ? 'bad' : ''}" href="${bad ? '#channels' : `#ch/${encodeURIComponent(c.id)}`}" title="${esc(title)}">
+    ${avatar(c, 'md')}<span class="nm"><b>${esc(c.username || c.name)}</b><small>${bad ? '⚠ Reconnect' : esc(sub)}</small></span><span class="n">${n || ''}</span></a>`;
+}
 function renderSideChannels() {
   const box = $('#sideChannels');
   if (!box) return;
-  if (!channels.length) {
-    box.innerHTML = `<div class="side-empty">${tr('Channels ഇല്ല. <a href="#channels">ചേർക്കൂ →</a>', 'No channels yet. <a href="#channels">Connect one →</a>')}</div>`;
+  const list = allChannels.length ? allChannels : channels;
+  if (!list.length) {
+    box.innerHTML = `<div class="side-empty">No channels yet. <a href="#channels">Connect one →</a></div>`;
     return;
   }
-  box.innerHTML = channels
-    .map((c) => {
-      const n = chScheduled(c.id).length;
-      const sub = c.platform === 'facebook' ? 'Facebook Page' : c.platform === 'youtube' ? 'YouTube' : c.info?.pageName ? `Instagram · ${c.info.pageName}` : 'Instagram';
-      const bad = channelHealth[c.id]?.ok === false;
-      const title = bad ? `${tr('Reconnect ചെയ്യണം', 'Needs reconnecting')}: ${channelHealth[c.id].error}` : `${channelLabel(c)} · ${n} ${tr('scheduled', 'scheduled')}`;
-      return `<a class="side-ch ${c.id === currentCh && location.hash.startsWith('#ch/') ? 'active' : ''} ${bad ? 'bad' : ''}" href="${bad ? '#channels' : `#ch/${encodeURIComponent(c.id)}`}" title="${esc(title)}">
-        ${avatar(c, 'md')}<span class="nm"><b>${esc(c.username || c.name)}</b><small>${bad ? `⚠ ${tr('Reconnect ചെയ്യൂ', 'Reconnect')}` : esc(sub)}</small></span><span class="n">${n || ''}</span></a>`;
+  const groups = workspaces
+    .map((w) => ({ id: w.id, name: w.name, color: w.brand?.accent, items: list.filter((c) => c.workspaceId === w.id) }))
+    .filter((g) => g.items.length);
+  const loose = list.filter((c) => !workspaces.some((w) => w.id === c.workspaceId));
+  if (!groups.length) {
+    box.innerHTML = list.map(sideChannelRow).join('');
+    return;
+  }
+  if (loose.length) groups.push({ id: '_other', name: 'Other channels', color: null, items: loose });
+  box.innerHTML = groups
+    .map((g) => {
+      const closed = closedFolders.has(g.id) && !g.items.some((c) => c.id === currentCh && location.hash.startsWith('#ch/'));
+      const total = g.items.reduce((n, c) => n + chScheduled(c.id).length, 0);
+      const warn = g.items.some((c) => channelHealth[c.id]?.ok === false);
+      return `<div class="side-folder ${closed ? 'closed' : ''}">
+        <button type="button" class="folder-head" data-folder="${esc(g.id)}" aria-expanded="${!closed}">
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+          <svg class="fic" viewBox="0 0 24 24" fill="${g.color ? esc(g.color) : 'none'}" fill-opacity="${g.color ? '0.25' : '0'}" stroke="${g.color ? esc(g.color) : 'currentColor'}" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span class="fname">${esc(g.name)}${warn ? ' <span class="fwarn" title="A channel needs reconnecting">⚠</span>' : ''}</span>
+          <span class="fcount">${g.items.length}</span>
+          ${total ? `<span class="n">${total}</span>` : ''}
+        </button>
+        <div class="folder-body">${g.items.map(sideChannelRow).join('')}</div>
+      </div>`;
     })
     .join('');
 }
+$('#sideChannels').addEventListener('click', (e) => {
+  const h = e.target.closest('[data-folder]');
+  if (!h) return;
+  const id = h.dataset.folder;
+  if (closedFolders.has(id)) closedFolders.delete(id);
+  else closedFolders.add(id);
+  localStorage.setItem(FOLDER_KEY, JSON.stringify([...closedFolders]));
+  renderSideChannels();
+});
 
 async function loadStats(refresh = false) {
   if (statsData && !refresh) return statsData;

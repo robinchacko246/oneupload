@@ -1460,3 +1460,19 @@ html[data-theme="dark"] .doc .card h1, html[data-theme="dark"] .doc .card h2 { c
 .theme-switch button { font-size: 14px; }
 html[data-theme="dark"] .btn.danger, .btn.danger { background: #dc2626; border-color: transparent; color: #fff; }
 .cal-grid .cell.today .n, .cell.today .n { display: inline-grid; width: auto; justify-self: start; align-self: start; }
+
+/* ---------- sidebar client folders ---------- */
+.side-folder { margin-bottom: 4px; }
+.folder-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--text); font: 600 14px Inter, system-ui, sans-serif; cursor: pointer; text-align: left; }
+.folder-head:hover { background: rgba(11, 18, 32, 0.05); }
+.folder-head .chev { width: 14px; height: 14px; flex: none; color: var(--muted); transition: transform 0.15s ease; transform: rotate(90deg); }
+.side-folder.closed .folder-head .chev { transform: rotate(0deg); }
+.folder-head .fic { width: 18px; height: 18px; flex: none; }
+.folder-head .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-head .fcount { font-size: 11px; font-weight: 600; color: var(--muted); padding: 1px 7px; border-radius: 999px; background: rgba(11, 18, 32, 0.06); }
+.folder-head .n { font-size: 12px; color: var(--muted); font-weight: 600; }
+.folder-head .fwarn { color: #dc2626; }
+.folder-body { padding-left: 14px; margin-left: 16px; border-left: 1px solid var(--line); }
+.side-folder.closed .folder-body { display: none; }
+html[data-theme="dark"] .folder-head:hover { background: #182238; }
+html[data-theme="dark"] .folder-head .fcount { background: #182238; }
