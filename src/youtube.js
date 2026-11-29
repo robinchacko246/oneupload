@@ -144,3 +144,8 @@ export async function youtubeStats(channel, ids) {
   }
   return out;
 }
+
+// Cheap call that fails if the channel's login no longer works.
+export async function youtubeCheck(channel) {
+  await apiFor(channel).channels.list({ part: ['id'], mine: true });
+}

@@ -77,6 +77,17 @@ export function ensureSchema() {
         views integer NOT NULL DEFAULT 0,
         created_at timestamptz NOT NULL DEFAULT now()
       )`,
+      // Auto repurpose rules (e.g. new Instagram Reels -> YouTube Shorts).
+      `CREATE TABLE IF NOT EXISTS repurpose_rules (
+        id text PRIMARY KEY,
+        user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        data jsonb NOT NULL DEFAULT '{}'::jsonb,
+        done jsonb NOT NULL DEFAULT '[]'::jsonb,
+        last_run timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
+      // Per-user settings (queue times).
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}'::jsonb`,
       // Claude connector (MCP): sha256 of the user's connector key.
       'ALTER TABLE users ADD COLUMN IF NOT EXISTS api_key_hash text',
       'CREATE UNIQUE INDEX IF NOT EXISTS users_api_key ON users (api_key_hash)',
@@ -382,4 +393,61 @@ export async function deleteBioPage(userId, id) {
 
 export async function countBioView(id) {
   await q('UPDATE bio_pages SET views = views + 1 WHERE id = $1', [id]);
+}
+
+// ---------------- automatic retries ----------------
+
+// Posted posts with a failed channel whose automatic retry time has come (claimed so it runs once).
+export async function claimAutoRetries(limit = 5) {
+  const rows = await q(
+    `UPDATE posts SET claimed_at = now()
+     WHERE id IN (
+       SELECT id FROM posts WHERE status = 'posted' AND retry_source IS NOT NULL
+         AND (claimed_at IS NULL OR claimed_at < now() - interval '15 minutes')
+         AND EXISTS (SELECT 1 FROM jsonb_each(targets) t
+                     WHERE t.value->>'state' = 'error' AND (t.value->>'retryAt')::timestamptz <= now())
+       LIMIT $1)
+     RETURNING *`,
+    [limit],
+  );
+  return rows.map(postRow);
+}
+
+// ---------------- user settings ----------------
+
+export async function getSettings(userId) {
+  const [r] = await q('SELECT settings FROM users WHERE id = $1', [userId]);
+  return r?.settings || {};
+}
+
+export async function saveSettings(userId, patch) {
+  const [r] = await q('UPDATE users SET settings = settings || $2::jsonb WHERE id = $1 RETURNING settings', [userId, JSON.stringify(patch)]);
+  return r?.settings || {};
+}
+
+// ---------------- repurpose rules ----------------
+
+const ruleRow = (r) => r && { id: r.id, userId: r.user_id, data: r.data || {}, done: r.done || [], lastRun: iso(r.last_run), createdAt: iso(r.created_at) };
+
+export async function listRules(userId) {
+  return (await q('SELECT * FROM repurpose_rules WHERE user_id = $1 ORDER BY created_at', [userId])).map(ruleRow);
+}
+
+export async function allActiveRules(limit = 100) {
+  return (await q(`SELECT * FROM repurpose_rules WHERE COALESCE((data->>'paused')::boolean, false) = false ORDER BY last_run NULLS FIRST LIMIT $1`, [limit])).map(ruleRow);
+}
+
+export async function saveRule(userId, id, data) {
+  const [r] = id
+    ? await q('UPDATE repurpose_rules SET data = $3 WHERE user_id = $1 AND id = $2 RETURNING *', [userId, id, JSON.stringify(data)])
+    : await q('INSERT INTO repurpose_rules (id, user_id, data) VALUES ($1, $2, $3) RETURNING *', [newId(), userId, JSON.stringify(data)]);
+  return ruleRow(r);
+}
+
+export async function markRuleRun(id, done) {
+  await q('UPDATE repurpose_rules SET last_run = now(), done = $2 WHERE id = $1', [id, JSON.stringify(done.slice(-500))]);
+}
+
+export async function deleteRule(userId, id) {
+  await q('DELETE FROM repurpose_rules WHERE user_id = $1 AND id = $2', [userId, id]);
 }

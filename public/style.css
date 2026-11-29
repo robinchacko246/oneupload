@@ -1191,3 +1191,17 @@ textarea, input.text, select.text { background: #1a1a1a; }
 .bio-check { display: flex; align-items: center; gap: 8px; padding-bottom: 14px; }
 .bio-link { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 8px; margin-bottom: 8px; }
 @media (max-width: 640px) { .bio-two, .bio-link { grid-template-columns: 1fr; } }
+
+/* ---------- failed posts bar, channel health, queue times ---------- */
+.fail-bar { display: flex; align-items: center; gap: 10px; }
+.fail-bar a { color: inherit; font-weight: 600; }
+.fail-bar .icon-btn { margin-left: auto; }
+.side-ch.bad small { color: #ff8a80; }
+.side-ch.bad .nm b { opacity: .8; }
+.queue-hint { margin-top: 10px; }
+.queue-hint a { color: inherit; }
+.slot-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.slot-form .text[type=time] { width: auto; }
+.slot-list { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; }
+.slot { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line, #2a2a2a); border-radius: 999px; font-weight: 600; }
+.slot button { background: none; border: 0; color: inherit; opacity: .6; cursor: pointer; }

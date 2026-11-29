@@ -565,3 +565,9 @@ export async function addFirstComment(page, platform, postId, message) {
     throw err;
   }
 }
+
+// Cheap call that fails if the Page / Instagram login no longer works.
+export async function metaCheck(page) {
+  if (!page?.accessToken) throw new Error('Not connected');
+  await graphGet(`/${page.ig ? page.ig.id : page.id}`, { fields: 'id', access_token: page.accessToken });
+}

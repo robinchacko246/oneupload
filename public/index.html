@@ -41,6 +41,9 @@
       <a href="#ideas" data-view="ideas">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>Ideas
       </a>
+      <a href="#auto" data-view="auto">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>Automations
+      </a>
       <a href="#bio" data-view="bio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Link in bio
       </a>
@@ -73,6 +76,7 @@
   </header>
 
   <div class="banner-wrap"><div id="banner" class="banner" hidden></div></div>
+  <div class="banner-wrap"><div id="failBar" class="banner error fail-bar" hidden><span id="failText"></span> <a href="#posted" id="failOpen">Open Sent →</a> <button type="button" class="icon-btn" id="failClose" title="Hide">✕</button></div></div>
 
   <main class="app view" data-view="create">
     <div class="col">
@@ -148,11 +152,13 @@
 
           <div class="group">
             <span class="label">When</span>
-            <div class="segmented three" id="when">
+            <div class="segmented four" id="when">
               <label><input type="radio" name="mode" value="now" checked /><span data-en="⚡ Now<small>post right away</small>">⚡ Now<small>ഉടനെ post</small></span></label>
               <label><input type="radio" name="mode" value="schedule" /><span data-en="📅 Schedule<small>pick a time</small>">📅 Schedule<small>സമയം വെക്കാം</small></span></label>
+              <label><input type="radio" name="mode" value="queue" /><span data-en="⏱ Queue<small>next free slot</small>">⏱ Queue<small>അടുത്ത slot</small></span></label>
               <label><input type="radio" name="mode" value="draft" /><span data-en="📝 Draft<small>save for later</small>">📝 Draft<small>പിന്നീട്</small></span></label>
             </div>
+            <p class="muted queue-hint" id="queueHint" hidden></p>
             <div class="when-time" id="whenTime" hidden>
               <input class="text" type="datetime-local" id="scheduleAt" />
               <div class="quick" id="quickTimes"></div>
@@ -201,6 +207,16 @@
 
   <!-- QUEUE -->
   <main class="page view" data-view="queue" hidden>
+    <section class="card">
+      <div class="card-title"><h2>Queue times</h2><span class="ml" data-en="for “Queue” posts">“Queue” posts-ന്</span></div>
+      <p class="muted" data-en="Posts added with “Queue” go to the next free time below (every day).">“Queue” തിരഞ്ഞെടുത്ത posts താഴെയുള്ള സമയങ്ങളിൽ അടുത്ത ഒഴിവുള്ളതിൽ പോകും (എല്ലാ ദിവസവും).</p>
+      <form id="slotForm" class="slot-form">
+        <div id="slotList" class="slot-list"></div>
+        <input class="text" type="time" id="slotNew" value="19:00" />
+        <button class="btn small" type="button" id="slotAdd">＋ Add time</button>
+        <button class="btn small" type="submit">Save</button>
+      </form>
+    </section>
     <section class="card">
       <div class="card-title"><h2>Queue</h2><span class="ml">Schedule ചെയ്തവ</span></div>
       <div id="queueList" class="queue"></div>
@@ -251,6 +267,42 @@
         <button class="btn" type="submit">💡 Save idea</button>
       </form>
       <div id="ideaList" class="ideas"></div>
+    </section>
+  </main>
+
+  <!-- AUTOMATIONS -->
+  <main class="page view" data-view="auto" hidden>
+    <section class="card">
+      <div class="card-title"><h2>Automations</h2><button class="btn small" id="ruleNew" type="button">＋ New rule</button></div>
+      <p class="muted" data-en="Every new Reel on an Instagram account is copied to YouTube Shorts / Facebook automatically, at the time you choose. Checked about every 30 minutes.">ഒരു Instagram account-ൽ പുതിയ Reel വന്നാൽ നിങ്ങൾ പറയുന്ന സമയത്ത് YouTube Shorts / Facebook-ലേക്ക് തനിയെ copy ചെയ്യും. ഏകദേശം 30 മിനിറ്റിൽ ഒരിക്കൽ നോക്കും.</p>
+      <div id="ruleList" class="bio-list"></div>
+    </section>
+    <section class="card" id="ruleEditor" hidden>
+      <div class="card-title"><h2 id="ruleEditTitle">New rule</h2></div>
+      <form id="ruleForm" class="bio-form">
+        <label class="group"><span class="label" data-en="When a new Reel is posted on">ഇതിൽ പുതിയ Reel വന്നാൽ</span><select class="text" name="sourceId"></select></label>
+        <div class="group"><span class="label" data-en="Copy it to">ഇതിലേക്ക് copy ചെയ്യുക</span><div class="channel-picker" id="ruleTargets"></div></div>
+        <div class="bio-two">
+          <label class="group"><span class="label" data-en="Day">ദിവസം</span>
+            <select class="text" name="delayDays">
+              <option value="0" data-en="Same day">അതേ ദിവസം</option>
+              <option value="1" selected data-en="Next day">അടുത്ത ദിവസം</option>
+              <option value="2" data-en="After 2 days">2 ദിവസം കഴിഞ്ഞ്</option>
+              <option value="3" data-en="After 3 days">3 ദിവസം കഴിഞ്ഞ്</option>
+            </select></label>
+          <label class="group"><span class="label" data-en="At">സമയം</span><input class="text" type="time" name="time" value="18:00" /></label>
+        </div>
+        <div class="bio-two">
+          <label class="group"><span class="label">YouTube visibility</span>
+            <select class="text" name="privacy"><option value="public">Public</option><option value="unlisted">Unlisted</option><option value="private">Private</option></select></label>
+          <label class="group bio-check"><input type="checkbox" name="paused" /> <span data-en="Paused">താൽക്കാലികമായി നിർത്തുക</span></label>
+        </div>
+        <p class="muted" data-en="Only Reels posted after the rule is saved are copied. The video is taken from Instagram at posting time, so it uses no storage.">Rule save ചെയ്തതിന് ശേഷം വരുന്ന Reels മാത്രം copy ചെയ്യും. Post ചെയ്യുന്ന സമയത്ത് video Instagram-ൽ നിന്ന് എടുക്കും, storage വേണ്ട.</p>
+        <div class="actions">
+          <button type="button" class="btn" id="ruleCancel">Cancel</button>
+          <button type="submit" class="btn-primary" style="width:auto;padding:12px 26px">Save</button>
+        </div>
+      </form>
     </section>
   </main>
 

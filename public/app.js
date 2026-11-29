@@ -62,6 +62,7 @@ $('#logout').addEventListener('click', async () => {
 // ---------- user & channels ----------
 let status = {};
 let channels = [];
+let channelHealth = {}; // channel id -> { ok, error } (is the login still working?)
 const chanById = (id) => channels.find((c) => c.id === id);
 
 // Round avatar with a small platform badge. `c` is a channel or a post target.
@@ -104,6 +105,7 @@ async function loadStatus() {
   renderChannelList();
   renderSideChannels();
   if (!$('[data-view="channel"].view').hidden) renderChannelView();
+  if (rules.length) renderRules(); // rule names come from the channel list
   if (!channels.length && !location.hash) location.hash = '#channels';
 }
 
@@ -748,7 +750,9 @@ function quickTimes() {
 function updateWhen() {
   const mode = currentMode();
   $('#whenTime').hidden = mode !== 'schedule';
-  $('#submit').textContent = { now: '🚀 Upload everywhere', schedule: '📅 Schedule post', draft: '📝 Save draft' }[mode];
+  $('#queueHint').hidden = mode !== 'queue';
+  if (mode === 'queue') showNextSlot();
+  $('#submit').textContent = { now: '🚀 Upload everywhere', schedule: '📅 Schedule post', queue: '⏱ Add to queue', draft: '📝 Save draft' }[mode];
   if (mode === 'schedule') {
     const input = $('#scheduleAt');
     input.min = toLocalInput(new Date());
@@ -759,6 +763,7 @@ function updateWhen() {
   }
 }
 $$('input[name=mode]').forEach((r) => r.addEventListener('change', updateWhen));
+$('#channelPicker').addEventListener('change', () => currentMode() === 'queue' && showNextSlot());
 $('#quickTimes').addEventListener('click', (e) => {
   const b = e.target.closest('[data-at]');
   if (b) $('#scheduleAt').value = b.dataset.at;
@@ -933,6 +938,7 @@ async function loadJobs() {
     return;
   }
   render();
+  showFailures();
   // Only keep checking while something is uploading (saves storage operations).
   clearTimeout(loadJobs.timer);
   if (allJobs.some(jobActive)) loadJobs.timer = setTimeout(loadJobs, 5000);
@@ -1441,6 +1447,173 @@ $('#bioList').addEventListener('click', async (e) => {
   }
 });
 
+// ---------- failed posts bar ----------
+function showFailures() {
+  const since = Date.now() - 3 * 864e5;
+  const failed = allJobs.filter(
+    (j) => j.status === 'posted' && new Date(j.postedAt || j.createdAt).getTime() > since &&
+      Object.values(j.platforms || {}).some((t) => t.state === 'error' && !t.retryAt),
+  );
+  const key = failed.map((j) => j.id).sort().join(',');
+  const bar = $('#failBar');
+  if (!failed.length || localStorage.getItem('failSeen') === key) return (bar.hidden = true);
+  $('#failText').textContent = tr(`⚠ ${failed.length} post${failed.length > 1 ? 's' : ''} fail ആയി (കഴിഞ്ഞ 3 ദിവസം).`, `⚠ ${failed.length} post${failed.length > 1 ? 's' : ''} failed in the last 3 days.`);
+  bar.hidden = false;
+  bar.dataset.key = key;
+}
+$('#failClose').addEventListener('click', () => {
+  localStorage.setItem('failSeen', $('#failBar').dataset.key || '');
+  $('#failBar').hidden = true;
+});
+$('#failOpen').addEventListener('click', () => $('#failClose').click());
+
+// ---------- channel health ----------
+async function loadHealth(refresh = false) {
+  try {
+    channelHealth = await apiFetch(`/api/channels/health${refresh ? '?refresh=1' : ''}`).then((r) => r.json());
+  } catch {
+    return;
+  }
+  renderSideChannels();
+  const bad = channels.filter((c) => channelHealth[c.id]?.ok === false);
+  if (bad.length) showBanner(tr(`⚠ ${bad.map(channelLabel).join(', ')}: login പോയി. Channels page-ൽ നിന്ന് വീണ്ടും connect ചെയ്യൂ, അല്ലെങ്കിൽ scheduled posts fail ആകും.`, `⚠ ${bad.map(channelLabel).join(', ')}: the login stopped working. Connect again from Channels, or scheduled posts will fail.`), true);
+}
+setTimeout(() => loadHealth(), 1500);
+
+// ---------- queue times ----------
+let slots = [];
+async function loadSlots() {
+  try {
+    slots = (await apiFetch('/api/settings/queue').then((r) => r.json())).times || [];
+  } catch {
+    return;
+  }
+  renderSlots();
+}
+function renderSlots() {
+  $('#slotList').innerHTML = slots.length
+    ? slots.map((t) => `<span class="slot">${esc(t)} <button type="button" data-slot-del="${esc(t)}" title="Remove">✕</button></span>`).join('')
+    : `<span class="muted">${tr('സമയങ്ങൾ ഒന്നുമില്ല', 'No times yet')}</span>`;
+}
+$('#slotAdd').addEventListener('click', () => {
+  const t = $('#slotNew').value;
+  if (t && !slots.includes(t)) slots = [...slots, t].sort();
+  renderSlots();
+});
+$('#slotList').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-slot-del]');
+  if (b) (slots = slots.filter((t) => t !== b.dataset.slotDel)), renderSlots();
+});
+$('#slotForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = await apiFetch('/api/settings/queue', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ times: slots, tzOffset: new Date().getTimezoneOffset() }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(json.error || 'Could not save', true);
+  slots = json.times || [];
+  renderSlots();
+  toast(tr('Queue സമയങ്ങൾ save ചെയ്തു', 'Queue times saved'));
+});
+async function showNextSlot() {
+  const ids = pickedChannels().map((c) => c.id).join(',');
+  const hint = $('#queueHint');
+  hint.textContent = '…';
+  const r = await apiFetch(`/api/queue/next?channels=${encodeURIComponent(ids)}`).then((x) => x.json()).catch(() => ({}));
+  if (currentMode() !== 'queue') return;
+  hint.innerHTML = r.at
+    ? `${tr('അടുത്ത slot', 'Next free slot')}: <b>${esc(new Date(r.at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</b>`
+    : `${esc(r.error || '')} <a href="#queue">${tr('Queue സമയങ്ങൾ വെക്കൂ →', 'Set queue times →')}</a>`;
+}
+
+// ---------- automations (repurpose rules) ----------
+let rules = [];
+let ruleEditing = null;
+async function loadRules() {
+  try {
+    rules = await apiFetch('/api/rules').then((r) => r.json());
+  } catch {
+    return;
+  }
+  renderRules();
+}
+const chName = (id) => {
+  const c = chanById(id);
+  return c ? channelLabel(c) : tr('(നീക്കം ചെയ്തു)', '(removed)');
+};
+function renderRules() {
+  const day = (n) => [tr('അതേ ദിവസം', 'same day'), tr('അടുത്ത ദിവസം', 'next day')][n] || tr(`${n} ദിവസം കഴിഞ്ഞ്`, `after ${n} days`);
+  $('#ruleList').innerHTML = rules.length
+    ? rules
+        .map(
+          (r) => `<div class="bio-item">
+            <div><b>${esc(chName(r.sourceId))}</b> → ${r.targets.map((t) => esc(chName(t))).join(', ')}
+              <br><small class="muted">${esc(day(r.delayDays))} · ${esc(r.time)} · ${r.copied} ${tr('copy ചെയ്തു', 'copied')}${r.paused ? ` · ${tr('നിർത്തി വെച്ചു', 'paused')}` : ''}</small></div>
+            <div class="bio-actions">
+              <button class="btn small" data-rule-edit="${esc(r.id)}">Edit</button>
+              <button class="icon-btn del" data-rule-del="${esc(r.id)}" title="Delete">${UI_ICONS.trash}</button>
+            </div>
+          </div>`,
+        )
+        .join('')
+    : `<div class="empty"><span class="big">🔁</span>${tr('Rules ഇല്ല. "New rule" അമർത്തൂ.', 'No rules yet. Press "New rule".')}</div>`;
+}
+function openRuleEditor(rule) {
+  ruleEditing = rule || null;
+  const f = $('#ruleForm');
+  f.reset();
+  $('#ruleEditTitle').textContent = rule ? tr('Rule edit', 'Edit rule') : tr('പുതിയ rule', 'New rule');
+  const ig = channels.filter((c) => c.platform === 'instagram');
+  f.sourceId.innerHTML = ig.map((c) => `<option value="${esc(c.id)}">${esc(channelLabel(c))}</option>`).join('');
+  const others = channels.filter((c) => c.platform !== 'instagram');
+  $('#ruleTargets').innerHTML = others
+    .map((c) => `<label class="chpick" title="${esc(channelLabel(c))}"><input type="checkbox" value="${esc(c.id)}" ${rule?.targets?.includes(c.id) ? 'checked' : ''} />${avatar(c)}<span class="tick">✓</span><small>${esc(channelLabel(c))}</small></label>`)
+    .join('') || `<span class="muted">${tr('YouTube / Facebook channel ഇല്ല', 'No YouTube / Facebook channels')}</span>`;
+  if (rule) {
+    f.sourceId.value = rule.sourceId;
+    f.delayDays.value = String(rule.delayDays);
+    f.time.value = rule.time;
+    f.privacy.value = rule.privacy;
+    f.paused.checked = rule.paused;
+  }
+  $('#ruleEditor').hidden = false;
+  $('#ruleEditor').scrollIntoView({ behavior: 'smooth' });
+}
+$('#ruleNew').addEventListener('click', () => openRuleEditor(null));
+$('#ruleCancel').addEventListener('click', () => ($('#ruleEditor').hidden = true));
+$('#ruleForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    id: ruleEditing?.id,
+    sourceId: f.sourceId.value,
+    targets: $$('#ruleTargets input:checked').map((i) => i.value),
+    delayDays: Number(f.delayDays.value),
+    time: f.time.value,
+    tzOffset: new Date().getTimezoneOffset(),
+    privacy: f.privacy.value,
+    paused: f.paused.checked,
+  };
+  const res = await apiFetch('/api/rules', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(json.error || 'Could not save', true);
+  $('#ruleEditor').hidden = true;
+  toast(tr('Rule save ചെയ്തു', 'Rule saved'));
+  loadRules();
+});
+$('#ruleList').addEventListener('click', async (e) => {
+  const edit = e.target.closest('[data-rule-edit]');
+  const del = e.target.closest('[data-rule-del]');
+  if (edit) openRuleEditor(rules.find((r) => r.id === edit.dataset.ruleEdit));
+  else if (del) {
+    if (!confirm(tr('ഈ rule delete ചെയ്യട്ടേ? ഇതുവരെ schedule ചെയ്ത posts അതുപോലെ തുടരും.', 'Delete this rule? Posts it already scheduled stay in the queue.'))) return;
+    await apiFetch(`/api/rules/${encodeURIComponent(del.dataset.ruleDel)}/delete`, { method: 'POST' });
+    loadRules();
+  }
+});
+
 async function loadIdeas() {
   try {
     ideas = await apiFetch('/api/ideas').then((r) => r.json());
@@ -1624,8 +1797,10 @@ function renderSideChannels() {
     .map((c) => {
       const n = chScheduled(c.id).length;
       const sub = c.platform === 'facebook' ? 'Facebook Page' : c.platform === 'youtube' ? 'YouTube' : c.info?.pageName ? `Instagram · ${c.info.pageName}` : 'Instagram';
-      return `<a class="side-ch ${c.id === currentCh && location.hash.startsWith('#ch/') ? 'active' : ''}" href="#ch/${encodeURIComponent(c.id)}" title="${esc(channelLabel(c))} · ${n} ${tr('scheduled', 'scheduled')}">
-        ${avatar(c, 'md')}<span class="nm"><b>${esc(c.username || c.name)}</b><small>${esc(sub)}</small></span><span class="n">${n || ''}</span></a>`;
+      const bad = channelHealth[c.id]?.ok === false;
+      const title = bad ? `${tr('Reconnect ചെയ്യണം', 'Needs reconnecting')}: ${channelHealth[c.id].error}` : `${channelLabel(c)} · ${n} ${tr('scheduled', 'scheduled')}`;
+      return `<a class="side-ch ${c.id === currentCh && location.hash.startsWith('#ch/') ? 'active' : ''} ${bad ? 'bad' : ''}" href="${bad ? '#channels' : `#ch/${encodeURIComponent(c.id)}`}" title="${esc(title)}">
+        ${avatar(c, 'md')}<span class="nm"><b>${esc(c.username || c.name)}</b><small>${bad ? `⚠ ${tr('Reconnect ചെയ്യൂ', 'Reconnect')}` : esc(sub)}</small></span><span class="n">${n || ''}</span></a>`;
     })
     .join('');
 }
@@ -1804,7 +1979,7 @@ function preselectChannel(id) {
 }
 
 // ---------- navigation ----------
-const VIEW_NAMES = ['create', 'queue', 'calendar', 'posted', 'ideas', 'analytics', 'channels', 'channel', 'bio'];
+const VIEW_NAMES = ['create', 'queue', 'calendar', 'posted', 'ideas', 'analytics', 'channels', 'channel', 'bio', 'auto'];
 function showView(hash) {
   let name = hash;
   let arg = null;
@@ -1839,6 +2014,8 @@ function showView(hash) {
   } else if (name !== 'channel') calFilter = null;
   if (name === 'ideas') loadIdeas();
   if (name === 'bio') loadBio();
+  if (name === 'auto') loadRules();
+  if (name === 'queue') loadSlots();
   if (name === 'analytics') loadAnalytics();
   if (name === 'queue') loadCronInfo();
   window.scrollTo({ top: 0, behavior: 'smooth' });

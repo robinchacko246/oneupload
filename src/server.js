@@ -24,6 +24,7 @@ import {
   youtubeConfigured,
   youtubeExchangeCode,
   youtubeIdFromUrl,
+  youtubeCheck,
 } from './youtube.js';
 import {
   deleteFacebookPost,
@@ -35,6 +36,7 @@ import {
   metaExchangeCode,
   pageFromChannel,
   addFirstComment,
+  metaCheck,
   publishFacebookPhotos,
   publishInstagramMedia,
   publishInstagramStory,
@@ -477,7 +479,7 @@ function readFields(b) {
     // Posted as a comment right after an Instagram / Facebook post goes out.
     firstComment: String(b.firstComment || '').trim().slice(0, 2200),
     // "now" = post right away, "schedule" = post at scheduledAt, "draft" = keep for later.
-    mode: ['schedule', 'draft'].includes(b.mode) ? b.mode : 'now',
+    mode: ['schedule', 'draft', 'queue'].includes(b.mode) ? b.mode : 'now',
     scheduledAt: b.scheduledAt ? new Date(b.scheduledAt) : null,
   };
 }
@@ -539,6 +541,10 @@ function inputFromPost(post) {
 
 // Creates a post. "now" posts start publishing in the background; the others wait as draft / scheduled.
 async function createPost(userId, fields, source, fileName, mediaKinds = []) {
+  if (fields.mode === 'queue') {
+    fields.scheduledAt = await nextQueueSlot(userId, fields.channelIds);
+    fields.mode = 'schedule';
+  }
   const later = fields.mode !== 'now';
   const state = later ? stateFor(fields.mode) : 'pending';
   const targets = await buildTargets(userId, fields, state);
@@ -784,6 +790,14 @@ async function runPost(post, input, source, only = null) {
     keys.forEach((k) => post.targets[k].state !== 'done' && update(k, { state: 'error', message: err.message }, true));
   } finally {
     // If something failed, keep the files for a while so that channel can be retried.
+    // Errors that look temporary get up to 2 automatic retries (10 and 20 minutes later).
+    for (const k of keys) {
+      const t = post.targets[k];
+      if (t.state !== 'error' || !looksTemporary(t.message) || (t.autoRetries || 0) >= 2) continue;
+      const n = (t.autoRetries || 0) + 1;
+      post.targets[k] = { ...t, autoRetries: n, retryAt: new Date(Date.now() + n * 10 * 60 * 1000).toISOString(), message: `${t.message} · trying again automatically in ${n * 10} minutes` };
+      await db.patchTarget(post.id, k, post.targets[k]).catch(() => {});
+    }
     const failed = Object.values(post.targets).some((t) => t.state === 'error');
     const latest = (await db.getPost(post.userId, post.id).catch(() => null)) || post;
     latest.targets = { ...latest.targets, ...post.targets };
@@ -1130,7 +1144,199 @@ app.post(
 async function runDuePosts() {
   const due = await db.claimDuePosts();
   for (const post of due) waitUntil(runClaimed(post).catch((err) => console.error('[schedule]', err)));
-  return due.length;
+  const retries = await db.claimAutoRetries().catch((err) => (console.error('[retry]', err), []));
+  for (const post of retries) {
+    const now = Date.now();
+    const keys = Object.keys(post.targets).filter((k) => post.targets[k].state === 'error' && new Date(post.targets[k].retryAt).getTime() <= now);
+    for (const k of keys) post.targets[k] = { ...post.targets[k], state: 'pending', retryAt: null, message: 'Retrying automatically' };
+    await db.savePost(post);
+    liveJobs.set(post.id, post);
+    waitUntil(runPost(post, inputFromPost(post), post.retrySource, keys).catch((err) => console.error('[retry]', err)));
+  }
+  return due.length + retries.length;
+}
+
+const looksTemporary = (msg) =>
+  /fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket|timed? ?out|temporar|try again|unexpected error|unknown error|internal (server )?error|backendError|HTTP 5\d\d|\(5\d\d\)|rate limit|too many|not ready|not available yet|is being processed/i.test(String(msg || '')) &&
+  !/automatically/.test(String(msg || ''));
+
+// ---------- queue times ----------
+// settings.queue = { times: ["10:00", "19:00"], tzOffset: -330 } (tzOffset as JavaScript's getTimezoneOffset()).
+function parseTimes(list) {
+  return [...new Set((Array.isArray(list) ? list : String(list || '').split(/[,\s]+/)).map((t) => String(t).trim()).filter((t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t)).map((t) => t.padStart(5, '0')))].sort().slice(0, 12);
+}
+
+// Local date (days from today) + "HH:MM" -> Date, for a timezone offset in minutes.
+function atLocal(base, dayShift, hhmm, tzOffset) {
+  const local = new Date(base - tzOffset * 60000 + dayShift * 864e5);
+  const [h, m] = hhmm.split(':').map(Number);
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), h, m) + tzOffset * 60000);
+}
+
+async function nextQueueSlot(userId, channelIds) {
+  const q = (await db.getSettings(userId)).queue || {};
+  const times = parseTimes(q.times);
+  if (!times.length) throw httpError(400, 'Set your queue times first (Publish page → Queue times)');
+  const tz = Number(q.tzOffset) || 0;
+  const taken = (await db.listPosts(userId, 1000))
+    .filter((p) => p.status === 'scheduled' && Object.keys(p.targets).some((k) => channelIds.includes(k)))
+    .map((p) => Math.round(new Date(p.scheduledAt).getTime() / 60000));
+  const now = Date.now() + 2 * 60000;
+  for (let day = 0; day < 120; day++) {
+    for (const t of times) {
+      const at = atLocal(Date.now(), day, t, tz);
+      if (at.getTime() > now && !taken.includes(Math.round(at.getTime() / 60000))) return at;
+    }
+  }
+  throw httpError(400, 'The queue is full for the next 120 days');
+}
+
+app.get(
+  '/api/settings/queue',
+  asyncRoute(async (req, res) => res.json((await db.getSettings(req.userId)).queue || { times: [], tzOffset: 0 })),
+);
+
+app.post(
+  '/api/settings/queue',
+  asyncRoute(async (req, res) => {
+    const queue = { times: parseTimes(req.body?.times), tzOffset: Math.max(-840, Math.min(840, Number(req.body?.tzOffset) || 0)) };
+    res.json((await db.saveSettings(req.userId, { queue })).queue);
+  }),
+);
+
+app.get(
+  '/api/queue/next',
+  asyncRoute(async (req, res) => {
+    const ids = String(req.query.channels || '').split(',').filter(Boolean);
+    try {
+      res.json({ at: (await nextQueueSlot(req.userId, ids)).toISOString() });
+    } catch (err) {
+      res.json({ at: null, error: err.message });
+    }
+  }),
+);
+
+// ---------- channel health (is each login still working?) ----------
+const healthCache = new Map(); // userId -> { at, result }
+app.get(
+  '/api/channels/health',
+  asyncRoute(async (req, res) => {
+    const hit = healthCache.get(req.userId);
+    if (hit && req.query.refresh !== '1' && Date.now() - hit.at < 30 * 60 * 1000) return res.json(hit.result);
+    const channels = await db.listChannels(req.userId);
+    const result = {};
+    await Promise.all(
+      channels.map(async (c) => {
+        const ch = db.withSecret(c);
+        try {
+          if (c.platform === 'youtube') await youtubeCheck(ch);
+          else await metaCheck(pageFromChannel(ch));
+          result[c.id] = { ok: true };
+        } catch (err) {
+          const msg = String(err.message || err);
+          // Network hiccups are not a login problem.
+          result[c.id] = looksTemporary(msg) ? { ok: true } : { ok: false, error: msg.slice(0, 200) };
+        }
+      }),
+    );
+    healthCache.set(req.userId, { at: Date.now(), result });
+    res.json(result);
+  }),
+);
+
+// ---------- auto repurpose rules ----------
+// data = { name, sourceId (Instagram channel), targets: [channel ids], time: "18:00", tzOffset, delayDays, privacy, paused, since }
+async function readRule(userId, b, old) {
+  const channels = await db.listChannels(userId);
+  const source = channels.find((c) => c.id === String(b.sourceId || '') && c.platform === 'instagram');
+  if (!source) throw httpError(400, 'Pick the Instagram account to copy from');
+  const targets = (Array.isArray(b.targets) ? b.targets : []).map(String).filter((id) => channels.some((c) => c.id === id && c.platform !== 'instagram'));
+  if (!targets.length) throw httpError(400, 'Pick at least one YouTube or Facebook channel to copy to');
+  const [time] = parseTimes([b.time || '18:00']);
+  if (!time) throw httpError(400, 'Pick a time');
+  return {
+    sourceId: source.id,
+    targets,
+    time,
+    tzOffset: Math.max(-840, Math.min(840, Number(b.tzOffset) || 0)),
+    delayDays: Math.max(0, Math.min(14, Number(b.delayDays ?? 1) || 0)),
+    privacy: ['public', 'unlisted', 'private'].includes(b.privacy) ? b.privacy : 'public',
+    paused: Boolean(b.paused),
+    since: old?.since || new Date().toISOString(), // only Reels posted after the rule was made
+  };
+}
+
+app.get(
+  '/api/rules',
+  asyncRoute(async (req, res) => res.json((await db.listRules(req.userId)).map((r) => ({ id: r.id, ...r.data, copied: r.done.length, lastRun: r.lastRun })))),
+);
+
+app.post(
+  '/api/rules',
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const old = b.id ? (await db.listRules(req.userId)).find((r) => r.id === String(b.id)) : null;
+    if (b.id && !old) throw httpError(404, 'Rule not found');
+    const rule = await db.saveRule(req.userId, old?.id || null, await readRule(req.userId, b, old?.data));
+    res.json({ id: rule.id, ...rule.data, copied: rule.done.length, lastRun: rule.lastRun });
+  }),
+);
+
+app.post(
+  '/api/rules/:id/delete',
+  asyncRoute(async (req, res) => {
+    await db.deleteRule(req.userId, req.params.id);
+    res.json({ ok: true });
+  }),
+);
+
+const ytTitleFrom = (caption) => {
+  const first = String(caption || '').split('\n').map((s) => s.trim()).find((s) => s && !/^[.#]/.test(s)) || 'New video';
+  const clean = first.replace(/\s+/g, ' ').replace(/[\s.]+$/, '');
+  return (clean.length > 90 ? clean.slice(0, 89) + '…' : clean) + ' #shorts';
+};
+
+async function runRules() {
+  let created = 0;
+  for (const rule of await db.allActiveRules()) {
+    const d = rule.data;
+    const done = [...rule.done];
+    try {
+      const ch = await db.getChannel(rule.userId, d.sourceId);
+      if (!ch) continue;
+      const media = await instagramRecentMedia(pageFromChannel(db.withSecret(ch)), { days: 7 });
+      const fresh = media
+        .filter((m) => m.media_type === 'VIDEO' && new Date(m.timestamp) >= new Date(d.since) && !done.includes(m.id))
+        .reverse(); // oldest first
+      for (const m of fresh) {
+        let at = atLocal(new Date(m.timestamp).getTime(), d.delayDays, d.time, d.tzOffset);
+        if (at.getTime() < Date.now() + 5 * 60000) at = new Date(Date.now() + 5 * 60000);
+        const fields = readFields({
+          channels: d.targets.join(','),
+          type: 'reel',
+          caption: m.caption || '',
+          ytTitle: ytTitleFrom(m.caption),
+          privacy: d.privacy,
+          mode: 'schedule',
+          scheduledAt: at.toISOString(),
+        });
+        await createPost(rule.userId, fields, { kind: 'ig', channelId: d.sourceId, mediaId: m.id }, `instagram-${m.id}.mp4`);
+        done.push(m.id);
+        created++;
+      }
+    } catch (err) {
+      console.error('[rules]', rule.id, err.message);
+    }
+    await db.markRuleRun(rule.id, done);
+  }
+  return created;
+}
+
+let lastRules = 0;
+function maybeRunRules() {
+  if (Date.now() - lastRules < 30 * 60 * 1000) return;
+  lastRules = Date.now();
+  waitUntil(runRules().then((n) => n && console.log('[rules] scheduled', n)).catch((err) => console.error('[rules]', err)));
 }
 
 const cronKey = () => hmac('cron', 'oneupload-cron').slice(0, 32);
@@ -1212,6 +1418,7 @@ app.all(
     if (Date.now() - lastTick < 60_000) return res.json({ ok: true, skipped: true });
     lastTick = Date.now();
     maybeCleanupStorage();
+    maybeRunRules();
     res.json({ ok: true, started: await runDuePosts() });
   }),
 );
