@@ -95,6 +95,17 @@ export function ensureSchema() {
         created_at timestamptz NOT NULL DEFAULT now()
       )`,
       'ALTER TABLE channels ADD COLUMN IF NOT EXISTS workspace_id text',
+      // Removed channels: remembers the old id so connecting the same account again keeps
+      // its scheduled posts, client folder, automations and link-in-bio working.
+      `CREATE TABLE IF NOT EXISTS removed_channels (
+        user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        platform text NOT NULL,
+        external_id text NOT NULL,
+        id text NOT NULL,
+        workspace_id text,
+        removed_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (user_id, platform, external_id)
+      )`,
       // Team: other users who work in an owner's account (role editor = drafts only, admin = everything but team/billing).
       `CREATE TABLE IF NOT EXISTS team_members (
         user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -228,16 +239,32 @@ export async function getChannelById(id) {
 }
 
 // Adds a channel, or refreshes it (new tokens/name) if the same account is connected again.
+// A channel that was removed earlier gets its old id (and client folder) back.
 export async function upsertChannel(userId, { platform, externalId, name, username, avatar, secret, info }) {
+  const ext = String(externalId);
+  const [old] = await q('SELECT id, workspace_id FROM removed_channels WHERE user_id = $1 AND platform = $2 AND external_id = $3', [userId, platform, ext]);
+  let id = newId();
+  let workspaceId = null;
+  if (old) {
+    const [taken] = await q('SELECT 1 FROM channels WHERE id = $1', [old.id]);
+    if (!taken) {
+      id = old.id;
+      if (old.workspace_id) {
+        const [ws] = await q('SELECT 1 FROM workspaces WHERE id = $1 AND user_id = $2', [old.workspace_id, userId]);
+        if (ws) workspaceId = old.workspace_id;
+      }
+    }
+  }
   const [r] = await q(
-    `INSERT INTO channels (id, user_id, platform, external_id, name, username, avatar, secret, info)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `INSERT INTO channels (id, user_id, platform, external_id, name, username, avatar, secret, info, workspace_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      ON CONFLICT (user_id, platform, external_id)
      DO UPDATE SET name = EXCLUDED.name, username = EXCLUDED.username, avatar = EXCLUDED.avatar,
                    secret = EXCLUDED.secret, info = EXCLUDED.info
      RETURNING *`,
-    [newId(), userId, platform, String(externalId), name || '', username || null, avatar || null, encrypt(secret), JSON.stringify(info || {})],
+    [id, userId, platform, ext, name || '', username || null, avatar || null, encrypt(secret), JSON.stringify(info || {}), workspaceId],
   );
+  if (old) await q('DELETE FROM removed_channels WHERE user_id = $1 AND platform = $2 AND external_id = $3', [userId, platform, ext]);
   return channelRow(r);
 }
 
@@ -246,6 +273,13 @@ export async function updateChannelSecret(id, secret) {
 }
 
 export async function deleteChannel(userId, id) {
+  await q(
+    `INSERT INTO removed_channels (user_id, platform, external_id, id, workspace_id)
+     SELECT user_id, platform, external_id, id, workspace_id FROM channels WHERE user_id = $1 AND id = $2
+     ON CONFLICT (user_id, platform, external_id)
+     DO UPDATE SET id = EXCLUDED.id, workspace_id = EXCLUDED.workspace_id, removed_at = now()`,
+    [userId, id],
+  );
   await q('DELETE FROM channels WHERE user_id = $1 AND id = $2', [userId, id]);
 }
 
