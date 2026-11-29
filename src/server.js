@@ -17,7 +17,7 @@ import { getAnalytics } from './analytics.js';
 import { mcpHandler } from './mcp.js';
 import { aiConfigured, writeCaption } from './ai.js';
 import { canWatermarkVideo, watermarkVideo } from './watermark.js';
-import { notifyConfigured, sendEmail } from './notify.js';
+import { notifyConfigured, sendEmail, sendHtmlEmail } from './notify.js';
 import { sendPush, vapidKeys } from './push.js';
 import { EXTRA_PRICE, PLANS, TRIAL, addAddon, billingConfigured, billingEnforced, cancelSubscription, checkoutSignatureOk, createOrder, createSubscription, deleteAddon, orderSignatureOk, planById, planByRazorpayId, switchPlan, webhookSignatureOk } from './billing.js';
 import { migrateLegacyData } from './migrate.js';
@@ -164,6 +164,7 @@ app.post(
     await db.saveSettings(user.id, { billing: { trialStarted: new Date().toISOString(), trialEnds: new Date(Date.now() + TRIAL.days * 864e5).toISOString(), chosenAtSignup: ['starter', 'pro', 'agency'].includes(req.body?.plan) ? req.body.plan : 'trial' } }).catch(() => {});
     // The first account takes over the channels and posts from the single-user version.
     if (first) await migrateLegacyData(user.id).catch((err) => console.error('[migrate]', err));
+    sendVerifyEmail(user).catch((err) => console.error('[verify mail]', err.message));
     startSession(req, res, user.id);
     res.json({ ok: true });
   }),
@@ -227,6 +228,10 @@ const OPEN_PATHS = new Set([
   '/api/tick',
   '/api/auth-info',
   '/home.html',
+  '/reset.html',
+  '/api/password/forgot',
+  '/api/password/reset',
+  '/api/verify-email',
   '/manifest.webmanifest',
   '/sw.js',
   '/icon-192.png',
@@ -236,7 +241,7 @@ const OPEN_PATHS = new Set([
 
 // Everything below needs a logged-in user (req.userId).
 app.use((req, res, next) => {
-  if (OPEN_PATHS.has(req.path) || req.path.startsWith('/b/')) return next();
+  if (OPEN_PATHS.has(req.path) || req.path.startsWith('/b/') || req.path.startsWith('/r/')) return next();
   // Visitors who are not logged in get the public home page at "/".
   if (req.path === '/' && !sessionUserId(req) && !req.headers.authorization) return res.sendFile(path.join(config.paths.public, 'home.html'));
   (async () => {
@@ -309,9 +314,14 @@ function checkState(state, userId) {
   return uid === userId && Number(exp) > Date.now() && safeEqual(state.slice(i + 1), hmac('state', payload));
 }
 
+async function canConnect(req) {
+  const u = await db.getUser(req.actorId || req.userId).catch(() => null);
+  return Boolean(u?.isOwner || u?.emailVerified);
+}
 const backToChannels = (res, params) => res.redirect(`/?${new URLSearchParams(params)}#channels`);
 
-app.get('/auth/google', (req, res) => {
+app.get('/auth/google', async (req, res) => {
+  if (!(await canConnect(req))) return backToChannels(res, { error: 'Confirm your email first: open the link we sent you (or resend it from the banner).' });
   if (!youtubeConfigured()) return backToChannels(res, { error: 'Google keys are missing on the server' });
   res.redirect(youtubeAuthUrl(newState(req.userId)));
 });
@@ -338,7 +348,8 @@ app.get('/auth/google/callback', async (req, res) => {
   }
 });
 
-app.get('/auth/facebook', (req, res) => {
+app.get('/auth/facebook', async (req, res) => {
+  if (!(await canConnect(req))) return backToChannels(res, { error: 'Confirm your email first: open the link we sent you (or resend it from the banner).' });
   if (!metaConfigured()) return backToChannels(res, { error: 'Meta keys are missing on the server' });
   res.redirect(metaAuthUrl(newState(req.userId)));
 });
@@ -466,7 +477,7 @@ app.get(
     const [user, channels, actor] = await Promise.all([db.getUser(req.userId), db.listChannels(req.userId), req.actorId !== req.userId ? db.getUser(req.actorId) : null]);
     res.json({
       user: user && { id: user.id, email: user.email, name: user.name, isOwner: user.isOwner },
-      me: actor ? { name: actor.name, email: actor.email, role: req.role, team: user?.name || user?.email } : { role: 'owner' },
+      me: actor ? { name: actor.name, email: actor.email, role: req.role, team: user?.name || user?.email, emailVerified: actor.emailVerified } : { role: 'owner', emailVerified: Boolean(user?.emailVerified || user?.isOwner) },
       pushKey: vapidKeys().publicKey,
       channels: channels.map(channelForUi),
       blobUploads: useBlob,
@@ -1574,6 +1585,7 @@ app.all(
     maybeCleanupStorage();
     maybeRunRules();
     maybeLoginAlerts();
+    maybeMonthlyReports();
     res.json({ ok: true, started: await runDuePosts() });
   }),
 );
@@ -1755,6 +1767,9 @@ function readBrand(b, old = {}) {
     accent: color(b.accent, '#c9a46b'),
     text: color(b.text, '#f6efe5'),
     logoUrl,
+    reportEmails: String(b.reportEmails ?? old.reportEmails ?? '').split(/[,\s]+/).filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)).slice(0, 5).join(', '),
+    autoReport: Boolean(b.autoReport ?? old.autoReport),
+    lastReport: old.lastReport || null,
     watermark: {
       on: Boolean(wm.on),
       position: ['tl', 'tr', 'bl', 'br'].includes(wm.position) ? wm.position : 'br',
@@ -2454,6 +2469,283 @@ app.post(
     res.json({ sent });
   }),
 );
+
+// ---------- forgot password / email verification ----------
+const mailLimit = new Map(); // email or user -> last send time (one email per minute)
+const tooSoon = (key) => {
+  const last = mailLimit.get(key) || 0;
+  if (Date.now() - last < 60_000) return true;
+  mailLimit.set(key, Date.now());
+  return false;
+};
+
+async function sendVerifyEmail(user) {
+  const token = await db.createToken(user.id, 'verify', 72);
+  const link = `${config.baseUrl}/api/verify-email?token=${encodeURIComponent(token)}`;
+  await sendEmail(user.email, 'Confirm your email for One Upload', [`Hi ${user.name || 'there'},`, 'Please confirm your email address to finish setting up your One Upload account.', 'The link works for 3 days.'], link);
+}
+
+app.post(
+  '/api/password/forgot',
+  asyncRoute(async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    await slow();
+    const user = validEmail(email) ? await db.findUserByEmail(email) : null;
+    // Same answer whether or not the account exists.
+    if (user && !tooSoon(`reset:${email}`)) {
+      const token = await db.createToken(user.id, 'reset', 1);
+      const link = `${config.baseUrl}/reset.html?token=${encodeURIComponent(token)}`;
+      await sendEmail(user.email, 'Reset your One Upload password', ['Someone (hopefully you) asked to reset the password of your One Upload account.', 'Use the button below within 1 hour. If you did not ask for this, ignore this email.'], link).catch((err) =>
+        console.error('[reset mail]', err.message),
+      );
+    }
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  '/api/password/reset',
+  asyncRoute(async (req, res) => {
+    const { token = '', password = '' } = req.body || {};
+    if (String(password).length < 8) throw httpError(400, 'The new password must be at least 8 characters');
+    const userId = await db.useToken(String(token), 'reset');
+    if (!userId) {
+      await slow();
+      throw httpError(400, 'This reset link has expired or was already used. Ask for a new one.');
+    }
+    await db.setPasswordHash(userId, hashPassword(String(password)));
+    await db.setEmailVerified(userId); // they proved they own the address
+    startSession(req, res, userId);
+    res.json({ ok: true });
+  }),
+);
+
+app.get('/api/verify-email', async (req, res) => {
+  try {
+    const userId = await db.useToken(String(req.query.token || ''), 'verify');
+    if (!userId) return res.redirect('/?error=' + encodeURIComponent('This confirmation link has expired or was already used. Send a new one from the banner in the app.'));
+    await db.setEmailVerified(userId);
+    res.redirect('/?verified=1');
+  } catch (err) {
+    console.error('[verify]', err);
+    res.redirect('/?error=' + encodeURIComponent('Could not confirm the email. Try again.'));
+  }
+});
+
+app.post(
+  '/api/account/verify-resend',
+  asyncRoute(async (req, res) => {
+    const u = await db.getUser(req.actorId);
+    if (!u) throw httpError(404, 'Not found');
+    if (u.emailVerified) return res.json({ ok: true, already: true });
+    if (tooSoon(`verify:${u.id}`)) throw httpError(429, 'An email was just sent. Wait a minute and try again.');
+    await sendVerifyEmail(u);
+    res.json({ ok: true });
+  }),
+);
+
+// ---------- payment receipts / GST invoices ----------
+// SELLER_GSTIN (env) turns receipts into tax invoices with 18% GST included in the price.
+// SELLER_EMAIL (env) is the contact address printed on receipts.
+const SELLER = { name: 'Exploring Media Labs', address: 'Kothamangalam, Ernakulam, Kerala, India', email: process.env.SELLER_EMAIL || '' };
+
+app.get(
+  '/api/billing/profile',
+  asyncRoute(async (req, res) => res.json((await db.getSettings(req.userId)).billingProfile || {})),
+);
+app.post(
+  '/api/billing/profile',
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const gstin = String(b.gstin || '').trim().toUpperCase();
+    if (gstin && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) throw httpError(400, 'That GSTIN does not look right (15 characters, e.g. 32ABCDE1234F1Z5)');
+    const billingProfile = { name: String(b.name || '').trim().slice(0, 120), address: String(b.address || '').trim().slice(0, 300), gstin };
+    res.json((await db.saveSettings(req.userId, { billingProfile })).billingProfile);
+  }),
+);
+
+app.get(
+  '/api/billing/receipt/:paymentId',
+  asyncRoute(async (req, res) => {
+    const [s, user] = await Promise.all([db.getSettings(req.userId), db.getUser(req.userId)]);
+    const pays = s.billing?.payments || [];
+    const pay = pays.find((p) => p.paymentId === req.params.paymentId);
+    if (!pay) return res.status(404).send('Receipt not found');
+    const prof = s.billingProfile || {};
+    const sellerGstin = process.env.SELLER_GSTIN || '';
+    const total = Number(pay.amount || 0);
+    const taxable = sellerGstin ? Math.round((total / 1.18) * 100) / 100 : total;
+    const tax = Math.round((total - taxable) * 100) / 100;
+    const intra = !prof.gstin || prof.gstin.startsWith('32'); // Kerala = 32
+    const no = `OU-${new Date(pay.at).toISOString().slice(0, 10).replace(/-/g, '')}-${String(pay.paymentId).slice(-6).toUpperCase()}`;
+    const what = pay.kind === 'extra' ? `Extra channel${pay.qty > 1 ? 's' : ''} × ${pay.qty || 1} (current month)` : `One Upload ${planById(pay.plan)?.name || ''} plan · monthly subscription`;
+    const inr = (n) => `₹${Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const title = sellerGstin ? 'Tax Invoice' : 'Payment Receipt';
+    res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><title>${title} ${no}</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>body{font-family:Inter,system-ui,sans-serif;color:#0b1220;max-width:760px;margin:30px auto;padding:0 24px}h1{font-family:Outfit,sans-serif;margin:0;font-size:28px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:4px solid #f97316;padding-bottom:16px;margin-bottom:22px}.brand{font:700 22px Outfit,sans-serif}.brand b{color:#f97316}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:24px;font-size:14px}.grid h4{margin:0 0 6px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#5b6577}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #e6e8ef}td.r,th.r{text-align:right}.tot td{font-weight:700;font-size:16px;border-bottom:0}
+.muted{color:#5b6577;font-size:12.5px}.paid{display:inline-block;background:#dcfce7;color:#166534;font-weight:600;padding:4px 10px;border-radius:999px;font-size:13px}
+.print{position:fixed;right:20px;top:20px;background:#f97316;color:#fff;border:0;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer}@media print{.print{display:none}}</style></head><body>
+<button class="print" onclick="print()">Save as PDF</button>
+<div class="top"><div><div class="brand">One <b>Upload</b></div><div class="muted">${escHtml(SELLER.name)} · ${escHtml(SELLER.address)}${sellerGstin ? ` · GSTIN ${escHtml(sellerGstin)}` : ''}<br>${escHtml(SELLER.email)}</div></div>
+<div style="text-align:right"><h1>${title}</h1><div class="muted">No. ${no}<br>Date ${new Date(pay.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div><div style="margin-top:8px"><span class="paid">Paid</span></div></div></div>
+<div class="grid"><div><h4>Billed to</h4><b>${escHtml(prof.name || user?.name || '')}</b><br>${escHtml(prof.address || '')}${prof.address ? '<br>' : ''}${escHtml(user?.email || '')}${prof.gstin ? `<br>GSTIN ${escHtml(prof.gstin)}` : ''}</div>
+<div><h4>Payment</h4>Razorpay · ${escHtml(pay.paymentId || '')}${s.billing?.subscriptionId ? `<br>Subscription ${escHtml(s.billing.subscriptionId)}` : ''}</div></div>
+<table><tr><th>Description</th><th class="r">Amount</th></tr>
+<tr><td>${escHtml(what)}${sellerGstin ? '<br><span class="muted">SAC 998314 · IT design and development services</span>' : ''}</td><td class="r">${inr(taxable)}</td></tr>
+${sellerGstin ? (intra ? `<tr><td>CGST 9%</td><td class="r">${inr(tax / 2)}</td></tr><tr><td>SGST 9%</td><td class="r">${inr(tax / 2)}</td></tr>` : `<tr><td>IGST 18%</td><td class="r">${inr(tax)}</td></tr>`) : ''}
+<tr class="tot"><td>Total paid</td><td class="r">${inr(total)}</td></tr></table>
+<p class="muted" style="margin-top:28px">${sellerGstin ? 'Prices include GST.' : 'This is a payment receipt, not a tax invoice.'} Thank you for using One Upload.</p>
+</body></html>`);
+  }),
+);
+
+// ---------- monthly client report ----------
+// Public, signed link: /r/<workspaceId>/<yyyy-mm>/<signature>
+const reportSig = (wsId, month) => hmac('report', `${wsId}:${month}`).slice(0, 24);
+const reportLink = (wsId, month) => `${config.baseUrl}/r/${wsId}/${month}/${reportSig(wsId, month)}`;
+const monthLabel = (month) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const prevMonthKey = (d = new Date()) => {
+  const ist = new Date(d.getTime() + 330 * 60000);
+  const m = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() - 1, 1));
+  return m.toISOString().slice(0, 7);
+};
+
+async function buildReport(userId, ws, month) {
+  const from = new Date(`${month}-01T00:00:00+05:30`);
+  const to = new Date(from);
+  to.setMonth(to.getMonth() + 1);
+  const channels = await db.listChannels(userId);
+  const ids = new Set(channels.filter((c) => c.workspaceId === ws.id).map((c) => c.id));
+  const stats = await getAnalytics(userId).catch(() => ({ rows: [] }));
+  const posts = (await db.listPosts(userId, 1000)).filter((p) => {
+    const t = new Date(p.postedAt || p.createdAt);
+    return p.status === 'posted' && t >= from && t < to && Object.entries(p.targets).some(([k, x]) => ids.has(k) && x.state === 'done' && !x.deleted);
+  });
+  const per = {};
+  const rows = posts.map((p) => {
+    const lines = (stats.rows.find((r) => r.id === p.id)?.lines || []).filter((l) => ids.has(l.channelId));
+    const done = Object.entries(p.targets).filter(([k, t]) => ids.has(k) && t.state === 'done' && !t.deleted);
+    for (const [k, t] of done) {
+      const s = (per[t.platform] ||= { posts: 0, likes: 0, comments: 0, views: 0 });
+      s.posts++;
+      const l = lines.find((x) => x.channelId === k);
+      if (l) {
+        s.likes += Number(l.likes) || 0;
+        s.comments += Number(l.comments) || 0;
+        s.views += Number(l.views) || 0;
+      }
+    }
+    const score = lines.reduce((n, l) => n + (Number(l.likes) || 0) * 3 + (Number(l.comments) || 0) * 5 + (Number(l.views) || 0) / 50, 0);
+    return { title: (p.caption || p.fileName || '').split('\n')[0].slice(0, 90), at: p.postedAt || p.createdAt, type: p.type, lines, done: done.map(([, t]) => t.channelName || t.platform), score, thumb: lines.find((l) => l.thumb)?.thumb, url: done[0]?.[1]?.url };
+  });
+  return { ws, month, posts: rows.length, per, top: [...rows].sort((a, b) => b.score - a.score).slice(0, 6), rows: rows.sort((a, b) => new Date(a.at) - new Date(b.at)) };
+}
+
+const PNAME = { instagram: 'Instagram', facebook: 'Facebook', youtube: 'YouTube' };
+function reportHtml(r, { email = false } = {}) {
+  const accent = /^#[0-9a-f]{6}$/i.test(r.ws.brand?.accent || '') ? r.ws.brand.accent : '#f97316';
+  const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
+  const tiles = [`<td style="padding:14px;border:1px solid #e6e8ef;border-radius:12px"><b style="font-size:26px">${r.posts}</b><br>posts published</td>`]
+    .concat(Object.entries(r.per).map(([p, s]) => `<td style="padding:14px;border:1px solid #e6e8ef;border-radius:12px"><b style="font-size:26px">${s.posts}</b><br>${PNAME[p] || p} posts<br><span style="color:#5b6577;font-size:12px">${fmt(s.likes)} likes · ${fmt(s.comments)} comments${s.views ? ` · ${fmt(s.views)} views` : ''}</span></td>`))
+    .join('<td style="width:10px"></td>');
+  const top = r.top
+    .map((t) => `<tr><td style="padding:8px 0;border-bottom:1px solid #eee;width:64px">${t.thumb ? `<img src="${escHtml(t.thumb)}" width="56" height="56" style="border-radius:8px;object-fit:cover;display:block">` : ''}</td>
+      <td style="padding:8px;border-bottom:1px solid #eee"><b>${escHtml(t.title || 'Post')}</b><br><span style="color:#5b6577;font-size:12px">${t.lines.map((l) => `${PNAME[l.platform] || l.platform}: ${fmt(l.likes)} ♥ · ${fmt(l.comments)} 💬${l.views ? ` · ${fmt(l.views)} views` : ''}`).join(' &nbsp; ')}</span></td></tr>`)
+    .join('');
+  const all = r.rows.map((x) => `<tr><td style="padding:7px 6px;border-bottom:1px solid #eee;white-space:nowrap">${new Date(x.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</td><td style="padding:7px 6px;border-bottom:1px solid #eee">${escHtml(x.title)}</td><td style="padding:7px 6px;border-bottom:1px solid #eee;color:#5b6577">${escHtml(x.done.join(', '))}</td></tr>`).join('');
+  const logo = r.ws.brand?.logoUrl ? `<img src="${config.baseUrl}/r/${r.ws.id}/${r.month}/${reportSig(r.ws.id, r.month)}/logo" alt="" style="height:52px;max-width:180px;object-fit:contain;background:${escHtml(r.ws.brand.bg || '#fff')};padding:6px;border-radius:8px">` : '';
+  return `<div style="font-family:Inter,system-ui,Segoe UI,Arial,sans-serif;color:#0b1220;max-width:760px;margin:0 auto;padding:${email ? '8px' : '30px 24px'}">
+  <table width="100%" style="border-bottom:4px solid ${accent};padding-bottom:12px;margin-bottom:18px"><tr><td>${logo}</td><td style="text-align:right"><div style="font-size:24px;font-weight:700">${escHtml(r.ws.name)}</div><div style="color:#5b6577">Social media report · ${monthLabel(r.month)}</div></td></tr></table>
+  <h3 style="margin:18px 0 10px">Summary</h3><table style="border-collapse:separate"><tr>${tiles}</tr></table>
+  ${top ? `<h3 style="margin:24px 0 8px">Top posts</h3><table width="100%" style="border-collapse:collapse">${top}</table>` : ''}
+  <h3 style="margin:24px 0 8px">All posts</h3><table width="100%" style="border-collapse:collapse;font-size:14px">${all || '<tr><td style="color:#5b6577">No posts this month.</td></tr>'}</table>
+  ${email ? `<p style="margin:26px 0 0"><a href="${reportLink(r.ws.id, r.month)}" style="background:${accent};color:#fff;padding:11px 18px;border-radius:10px;text-decoration:none;font-weight:600">View / save as PDF</a></p>` : ''}
+  <p style="color:#8a94a6;font-size:12px;margin-top:26px">Likes, comments and views as of ${new Date().toLocaleDateString('en-IN')}. Prepared with One Upload.</p></div>`;
+}
+
+async function sendClientReport(userId, ws, month) {
+  const to = String(ws.brand?.reportEmails || '').split(/[,\s]+/).filter((e) => validEmail(e)).slice(0, 5);
+  if (!to.length) throw httpError(400, 'Add the client’s email in the client settings first');
+  const r = await buildReport(userId, ws, month);
+  await sendHtmlEmail(to, `${ws.name} · social media report for ${monthLabel(month)}`, reportHtml(r, { email: true }), `${ws.name} – ${monthLabel(month)}: ${r.posts} posts published. Full report: ${reportLink(ws.id, month)}`);
+  await db.setWorkspaceBrandField(ws.id, { lastReport: month, lastReportAt: new Date().toISOString() });
+  return { to, posts: r.posts };
+}
+
+// Printable report page (no login: the link is signed).
+app.get('/r/:wsId/:month/:sig', async (req, res) => {
+  try {
+    const { wsId, month, sig } = req.params;
+    if (!/^\d{4}-\d{2}$/.test(month) || !safeEqual(sig, reportSig(wsId, month))) return res.status(404).send('Report not found');
+    const [w] = await db.q('SELECT * FROM workspaces WHERE id = $1', [wsId]);
+    if (!w) return res.status(404).send('Report not found');
+    const ws = { id: w.id, name: w.name, brand: w.brand || {} };
+    const r = await buildReport(w.user_id, ws, month);
+    res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(ws.name)} · ${monthLabel(month)}</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#fff}.print{position:fixed;right:20px;top:20px;background:#f97316;color:#fff;border:0;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;font-family:Inter,sans-serif}@media print{.print{display:none}}</style></head>
+<body><button class="print" onclick="print()">Save as PDF</button>${reportHtml(r)}</body></html>`);
+  } catch (err) {
+    console.error('[report page]', err);
+    res.status(500).send('Could not build the report');
+  }
+});
+app.get('/r/:wsId/:month/:sig/logo', async (req, res) => {
+  const { wsId, month, sig } = req.params;
+  if (!safeEqual(sig, reportSig(wsId, month))) return res.status(404).end();
+  const [w] = await db.q('SELECT brand FROM workspaces WHERE id = $1', [wsId]).catch(() => []);
+  if (!w?.brand?.logoUrl) return res.status(404).end();
+  const result = await withBlobAccess((access) => blobGet(w.brand.logoUrl, { access, useCache: false })).catch(() => null);
+  if (!result?.stream) return res.status(404).end();
+  res.set('Content-Type', result.blob?.contentType || 'image/png');
+  res.set('Cache-Control', 'public, max-age=86400');
+  Readable.fromWeb(result.stream).pipe(res);
+});
+
+// Send now (from the client settings): last month by default.
+app.post(
+  '/api/workspaces/:id/report/send',
+  asyncRoute(async (req, res) => {
+    const w = await db.getWorkspace(req.userId, req.params.id);
+    if (!w) throw httpError(404, 'Client not found');
+    const month = /^\d{4}-\d{2}$/.test(String(req.body?.month || '')) ? req.body.month : prevMonthKey();
+    res.json({ ...(await sendClientReport(req.userId, w, month)), link: reportLink(w.id, month) });
+  }),
+);
+app.get(
+  '/api/workspaces/:id/report/link',
+  asyncRoute(async (req, res) => {
+    const w = await db.getWorkspace(req.userId, req.params.id);
+    if (!w) throw httpError(404, 'Client not found');
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? req.query.month : prevMonthKey();
+    res.json({ link: reportLink(w.id, month), month });
+  }),
+);
+
+// On the 1st of each month (from 9 AM India time), last month's reports go out to clients that asked for them.
+let lastReportRun = 0;
+function maybeMonthlyReports() {
+  if (Date.now() - lastReportRun < 60 * 60 * 1000) return;
+  const ist = new Date(Date.now() + 330 * 60000);
+  if (ist.getUTCDate() > 3 || ist.getUTCHours() < 9) return;
+  lastReportRun = Date.now();
+  const month = prevMonthKey();
+  waitUntil(
+    (async () => {
+      for (const w of await db.reportWorkspaces()) {
+        if (w.brand.lastReport === month) continue;
+        await sendClientReport(w.userId, w, month).then(
+          (r) => console.log('[reports] sent', w.name, r.to.length),
+          (err) => console.error('[reports]', w.name, err.message),
+        );
+      }
+    })().catch((err) => console.error('[reports]', err)),
+  );
+}
 
 // ---------- storage cleanup (Vercel Blob) ----------
 // Posted media is deleted right after posting. This also deletes (1) media of failed posts once

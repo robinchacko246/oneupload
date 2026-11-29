@@ -1476,3 +1476,21 @@ html[data-theme="dark"] .btn.danger, .btn.danger { background: #dc2626; border-c
 .side-folder.closed .folder-body { display: none; }
 html[data-theme="dark"] .folder-head:hover { background: #182238; }
 html[data-theme="dark"] .folder-head .fcount { background: #182238; }
+
+/* ---------- forgot password, verify bar, onboarding, receipts ---------- */
+.forgot { justify-self: end; font-size: 13px; color: var(--accent-2); font-weight: 600; text-decoration: none; margin-top: -4px; }
+.auth-fields { display: grid; gap: 10px; }
+.verify-bar { display: flex; align-items: center; gap: 10px; background: #fff7ed; border-color: #fed7aa; color: #9a3412; }
+.verify-bar .btn { margin-left: auto; }
+html[data-theme="dark"] .verify-bar { background: rgba(249, 115, 22, 0.12); border-color: rgba(249, 115, 22, 0.35); color: #fed7aa; }
+.onboard { grid-column: 1 / -1; }
+.onboard .card-title { display: flex; align-items: center; gap: 10px; }
+.onboard .card-title .ml { margin-left: auto; }
+.steps-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
+.steps-list li { display: grid; grid-template-columns: 30px 1fr auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.steps-list li b { display: block; font-size: 14.5px; }
+.steps-list li small { color: var(--muted); }
+.steps-list .tickmark { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--line-strong); display: grid; place-items: center; font-weight: 800; color: #fff; }
+.steps-list li.done .tickmark { background: var(--ok); border-color: var(--ok); }
+.steps-list li.done b { text-decoration: line-through; color: var(--muted); }
+.pay-row { grid-template-columns: 120px 1fr auto auto; align-items: center; }

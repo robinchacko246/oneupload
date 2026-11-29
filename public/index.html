@@ -87,10 +87,16 @@
   </header>
 
   <div class="banner-wrap"><div id="banner" class="banner" hidden></div></div>
+  <div class="banner-wrap"><div id="verifyBar" class="banner verify-bar" hidden>📧 <span id="verifyText">Please confirm your email address. We sent you a link.</span> <button type="button" class="btn small" id="verifyResend">Resend email</button></div></div>
   <div class="banner-wrap"><div id="teamBar" class="banner team-bar" hidden><span id="teamText"></span> <button type="button" class="btn small ghost" id="teamLeave" data-en="Leave team">Team വിടുക</button></div></div>
   <div class="banner-wrap"><div id="failBar" class="banner error fail-bar" hidden><span id="failText"></span> <a href="#posted" id="failOpen">Open Sent →</a> <button type="button" class="icon-btn" id="failClose" title="Hide">✕</button></div></div>
 
   <main class="app view" data-view="create">
+    <section class="card onboard" id="onboard" hidden>
+      <div class="card-title"><h2>Get started with One Upload</h2><span class="ml" id="onboardCount"></span><button type="button" class="icon-btn" id="onboardHide" title="Hide">✕</button></div>
+      <div class="meter"><i id="onboardBar"></i></div>
+      <ol class="steps-list" id="onboardSteps"></ol>
+    </section>
     <div class="col">
       <section class="card">
         <div class="card-title"><h2>New post</h2></div>
@@ -470,6 +476,16 @@
     </section>
     <section class="card">
       <div id="planPays" class="pays"></div>
+    </section>
+    <section class="card">
+      <div class="card-title"><h2>Billing details</h2><span class="ml">for receipts</span></div>
+      <p class="muted">Shown on your payment receipts. Add your GSTIN if your business is GST-registered.</p>
+      <form id="billForm" class="bio-form">
+        <label class="group"><span class="label">Business name</span><input class="text" name="name" maxlength="120" /></label>
+        <label class="group"><span class="label">Address</span><textarea name="address" rows="2" maxlength="300"></textarea></label>
+        <label class="group"><span class="label">GSTIN <small class="muted">(optional)</small></span><input class="text" name="gstin" maxlength="15" placeholder="32ABCDE1234F1Z5" style="text-transform:uppercase" /></label>
+        <div class="actions" style="justify-content:flex-start"><button type="submit" class="btn">Save</button></div>
+      </form>
       <div class="actions" id="planActions"></div>
     </section>
   </main>
@@ -612,6 +628,15 @@
         <label class="group"><span class="label">Location</span><input class="text" name="location" maxlength="120" placeholder="Kothamangalam | Kuruppampady" /></label>
         <label class="group"><span class="label" data-en="Tone of voice">എഴുത്തിന്റെ രീതി</span><input class="text" name="tone" maxlength="400" placeholder="Warm, elegant, Malayalam + English" /></label>
         <label class="group"><span class="label">Hashtags</span><input class="text" name="hashtags" maxlength="300" placeholder="#ElanGlam #KothamangalamSalon" /></label>
+        <div class="group"><span class="label">Monthly report</span>
+          <label class="group"><span class="label">Client's email(s) <small class="muted">(comma separated, up to 5)</small></span><input class="text" name="reportEmails" maxlength="300" placeholder="owner@clientbusiness.com" /></label>
+          <label class="bio-check"><input type="checkbox" name="autoReport" /> <span>Email last month's report to the client on the 1st of every month</span></label>
+          <div class="actions" style="justify-content:flex-start" id="repActions" hidden>
+            <a class="btn small" id="repPreview" target="_blank" rel="noopener">Preview last month</a>
+            <button type="button" class="btn small" id="repSendNow">Send last month's report now</button>
+          </div>
+          <small class="muted" id="repLast"></small>
+        </div>
         <div class="group"><span class="label" data-en="Logo on photos and videos">Photos-ലും videos-ലും logo</span>
           <div class="bio-two">
             <label class="bio-check"><input type="checkbox" name="wmOn" /> <span data-en="On by default">Default ആയി ഓൺ</span></label>

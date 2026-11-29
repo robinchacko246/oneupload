@@ -18,3 +18,16 @@ export async function sendEmail(to, subject, lines, link) {
   if (!res.ok) throw new Error(`Email could not be sent (${res.status}): ${(await res.text()).slice(0, 200)}`);
   return res.json();
 }
+
+// A full HTML email (used for the monthly client report).
+export async function sendHtmlEmail(to, subject, html, text) {
+  if (!notifyConfigured()) throw new Error('Email is not set up: add RESEND_API_KEY in Vercel settings.');
+  const list = (Array.isArray(to) ? to : [to]).filter(Boolean);
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: process.env.NOTIFY_FROM || 'One Upload <onboarding@resend.dev>', to: list, subject, html, text }),
+  });
+  if (!res.ok) throw new Error(`Email could not be sent (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  return res.json();
+}

@@ -12,6 +12,7 @@ function applyMode() {
   $('name').hidden = !register;
   $('invite').hidden = !register || !inviteNeeded;
   $('planPick').hidden = !register;
+  $('forgot').hidden = register;
   $('password').autocomplete = register ? 'new-password' : 'current-password';
   $('password').placeholder = register ? t('Password (8+ അക്ഷരം)', 'Password (8+ characters)') : 'Password';
   go.textContent = register ? 'Create account' : 'Login';

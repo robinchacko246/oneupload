@@ -115,6 +115,17 @@ export function ensureSchema() {
         keys jsonb NOT NULL,
         created_at timestamptz NOT NULL DEFAULT now()
       )`,
+      // Email verification: existing accounts count as verified (the default fills them), new ones start empty.
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz DEFAULT now()`,
+      `ALTER TABLE users ALTER COLUMN email_verified_at DROP DEFAULT`,
+      // One-time links (password reset, email verification); only a hash of the token is stored.
+      `CREATE TABLE IF NOT EXISTS auth_tokens (
+        token_hash text PRIMARY KEY,
+        user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind text NOT NULL,
+        expires_at timestamptz NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
       // Per-user settings (queue times).
       `ALTER TABLE users ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}'::jsonb`,
       // Claude connector (MCP): sha256 of the user's connector key.
@@ -133,7 +144,7 @@ const iso = (d) => (d ? new Date(d).toISOString() : null);
 
 // ---------------- users ----------------
 
-const userRow = (r) => r && { id: r.id, email: r.email, name: r.name, isOwner: r.is_owner, createdAt: iso(r.created_at), passwordHash: r.password_hash, hasApiKey: Boolean(r.api_key_hash) };
+const userRow = (r) => r && { id: r.id, email: r.email, name: r.name, isOwner: r.is_owner, createdAt: iso(r.created_at), passwordHash: r.password_hash, hasApiKey: Boolean(r.api_key_hash), emailVerified: Boolean(r.email_verified_at) };
 
 export async function countUsers() {
   const [r] = await q('SELECT count(*)::int AS n FROM users');
@@ -606,4 +617,35 @@ export async function setPasswordHash(id, hash) {
 // Deletes a user; every table that belongs to them goes with it (ON DELETE CASCADE).
 export async function deleteUser(id) {
   await q('DELETE FROM users WHERE id = $1', [id]);
+}
+
+// ---------------- one-time links ----------------
+import crypto from 'node:crypto';
+const sha = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+
+export async function createToken(userId, kind, hours) {
+  const token = crypto.randomBytes(24).toString('base64url');
+  await q(`DELETE FROM auth_tokens WHERE (user_id = $1 AND kind = $2) OR expires_at < now()`, [userId, kind]);
+  await q(`INSERT INTO auth_tokens (token_hash, user_id, kind, expires_at) VALUES ($1, $2, $3, now() + make_interval(hours => $4))`, [sha(token), userId, kind, hours]);
+  return token;
+}
+
+// Returns the user id and removes the token (one use only), or null.
+export async function useToken(token, kind) {
+  const [r] = await q(`DELETE FROM auth_tokens WHERE token_hash = $1 AND kind = $2 AND expires_at > now() RETURNING user_id`, [sha(token), kind]);
+  return r?.user_id || null;
+}
+
+export async function setEmailVerified(id) {
+  await q('UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1', [id]);
+}
+
+// Clients whose monthly report is emailed automatically (all users).
+export async function reportWorkspaces() {
+  const rows = await q(`SELECT * FROM workspaces WHERE (brand->>'autoReport')::boolean IS TRUE`);
+  return rows.map((r) => ({ id: r.id, userId: r.user_id, name: r.name, brand: r.brand || {} }));
+}
+
+export async function setWorkspaceBrandField(id, patch) {
+  await q(`UPDATE workspaces SET brand = brand || $2::jsonb WHERE id = $1`, [id, JSON.stringify(patch)]);
 }

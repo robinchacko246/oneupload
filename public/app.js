@@ -101,6 +101,7 @@ async function loadStatus() {
   const s = await apiFetch('/api/status').then((r) => r.json());
   status = s;
   applyRole(s.me || { role: 'owner' });
+  $('#verifyBar').hidden = s.me?.emailVerified !== false;
   allChannels = s.channels || [];
   applyWs();
   if (s.storageWarning) showBanner(s.storageWarning, true);
@@ -973,6 +974,7 @@ async function loadJobs() {
   }
   render();
   showFailures();
+  if (typeof renderOnboarding === 'function') renderOnboarding();
   // Only keep checking while something is uploading (saves storage operations).
   clearTimeout(loadJobs.timer);
   if (allJobs.some(jobActive)) loadJobs.timer = setTimeout(loadJobs, 5000);
@@ -1738,6 +1740,11 @@ function openWsEditor(w) {
   f.text.value = b.text || '#f6efe5';
   ['about', 'phone', 'website', 'location', 'tone', 'hashtags'].forEach((k) => (f[k].value = b[k] || ''));
   f.wmOn.checked = Boolean(b.watermark?.on);
+  f.reportEmails.value = b.reportEmails || '';
+  f.autoReport.checked = Boolean(b.autoReport);
+  $('#repActions').hidden = !w;
+  $('#repLast').textContent = b.lastReport ? `Last report sent: ${b.lastReport}${b.lastReportAt ? ` (${new Date(b.lastReportAt).toLocaleDateString()})` : ''}` : '';
+  if (w) apiFetch(`/api/workspaces/${encodeURIComponent(w.id)}/report/link`).then((r) => r.json()).then((j) => ($('#repPreview').href = j.link)).catch(() => {});
   f.wmPosition.value = b.watermark?.position || 'br';
   f.wmSize.value = b.watermark?.size || 0.18;
   $('#wsChannels').innerHTML = allChannels
@@ -1793,6 +1800,8 @@ $('#wsForm').addEventListener('submit', async (e) => {
     tone: f.tone.value,
     hashtags: f.hashtags.value,
     watermark: { on: f.wmOn.checked, position: f.wmPosition.value, size: Number(f.wmSize.value) },
+    reportEmails: f.reportEmails.value,
+    autoReport: f.autoReport.checked,
   };
   if (wsLogoUrl !== undefined) brand.logoUrl = wsLogoUrl;
   const res = await apiFetch('/api/workspaces', {
@@ -3280,10 +3289,11 @@ async function loadPlan(arg) {
   $('#planPays').innerHTML = b.payments?.length
     ? `<h4>${tr('Payments', 'Payments')}</h4>` +
       b.payments
-        .map((x) => `<div class="pay-row"><span>${fmtD(x.at)}</span><span>${x.kind === 'extra' ? tr(`${x.qty} അധിക channel (ഈ മാസം)`, `${x.qty} extra channel (this month)`) : x.kind === 'renewal' ? tr('മാസ bill', 'Monthly bill') : `${planName(x.plan)} plan`}</span><b>${x.amount != null ? inr(x.amount) : ''}</b></div>`)
+        .map((x) => `<div class="pay-row"><span>${fmtD(x.at)}</span><span>${x.kind === 'extra' ? `${x.qty} extra channel (this month)` : x.kind === 'renewal' ? 'Monthly bill' : `${planName(x.plan)} plan`}</span><b>${x.amount != null ? inr(x.amount) : ''}</b>${x.paymentId ? `<a class="btn small" href="${api(`/api/billing/receipt/${encodeURIComponent(x.paymentId)}`)}" target="_blank" rel="noopener">Receipt</a>` : '<span></span>'}</div>`)
         .join('')
     : '';
   if (planArg && !b.plan) $('#planList .pulse')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  loadBillingProfile();
 }
 function loadRazorpay() {
   if (window.Razorpay) return Promise.resolve();
@@ -3622,6 +3632,94 @@ $('#storClean').addEventListener('click', async () => {
   toast(tr(`വൃത്തിയാക്കി: ${j.orphans + j.expired} files`, `Cleaned up ${j.orphans + j.expired} files`));
   loadStorage();
 });
+
+// =====================================================================
+//  Email verification banner
+// =====================================================================
+$('#verifyResend').addEventListener('click', async () => {
+  const r = await apiFetch('/api/account/verify-resend', { method: 'POST' });
+  const j = await r.json().catch(() => ({}));
+  if (j.already) $('#verifyBar').hidden = true;
+  toast(r.ok ? 'Confirmation email sent. Check your inbox (and spam).' : j.error || 'Could not send', !r.ok);
+});
+if (params.get('verified')) showBanner('Email confirmed ✓ Thank you!');
+
+// =====================================================================
+//  Billing details (for receipts)
+// =====================================================================
+async function loadBillingProfile() {
+  const p = await apiFetch('/api/billing/profile').then((r) => r.json()).catch(() => ({}));
+  const f = $('#billForm');
+  f.name.value = p.name || '';
+  f.address.value = p.address || '';
+  f.gstin.value = p.gstin || '';
+}
+$('#billForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const r = await apiFetch('/api/billing/profile', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: f.name.value, address: f.address.value, gstin: f.gstin.value }) });
+  const j = await r.json().catch(() => ({}));
+  toast(r.ok ? 'Billing details saved' : j.error || 'Could not save', !r.ok);
+});
+
+// =====================================================================
+//  Client report: send now
+// =====================================================================
+$('#repSendNow').addEventListener('click', async () => {
+  if (!wsEditing) return;
+  const btn = $('#repSendNow');
+  btn.disabled = true;
+  try {
+    const r = await apiFetch(`/api/workspaces/${encodeURIComponent(wsEditing.id)}/report/send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Could not send');
+    toast(`Report sent to ${j.to.join(', ')} (${j.posts} posts)`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// =====================================================================
+//  Onboarding checklist (new accounts)
+// =====================================================================
+const ONBOARD_KEY = 'oneupload.onboardHidden';
+function renderOnboarding() {
+  const card = $('#onboard');
+  if (!card || localStorage.getItem(ONBOARD_KEY) || myRole === 'editor') return card && (card.hidden = true);
+  const steps = [
+    { done: allChannels.length > 0, title: 'Connect a channel', text: 'Instagram, Facebook Page or YouTube.', href: '#channels', cta: 'Connect' },
+    { done: workspaces.length > 0, title: 'Add a client', text: 'Group channels and save the brand kit (logo, colours, contact).', href: '#channels', cta: 'Add client' },
+    { done: rawJobs.some((j) => j.status === 'scheduled' || j.status === 'posted'), title: 'Schedule your first post', text: 'Upload a video or photo, or design one from a template.', href: '#create', cta: 'Create post' },
+    { done: Boolean(defaults && window.__postTime && slots?.length), title: 'Set your queue times', text: 'Your usual posting times for “Add to queue”.', href: '#settings/publishing', cta: 'Set times' },
+    { done: Boolean(status?.me && notifyOn), title: 'Turn on alerts', text: 'Get an email or phone notification if a post fails.', href: '#settings/notify', cta: 'Turn on' },
+  ];
+  const n = steps.filter((s) => s.done).length;
+  if (n === steps.length) return (card.hidden = true);
+  card.hidden = false;
+  $('#onboardCount').textContent = `${n} of ${steps.length} done`;
+  $('#onboardBar').style.width = `${(n / steps.length) * 100}%`;
+  $('#onboardSteps').innerHTML = steps
+    .map((s) => `<li class="${s.done ? 'done' : ''}"><span class="tickmark">${s.done ? '✓' : ''}</span><div><b>${s.title}</b><small>${s.text}</small></div>${s.done ? '' : `<a class="btn small" href="${s.href}">${s.cta}</a>`}</li>`)
+    .join('');
+}
+let notifyOn = false;
+async function loadOnboardingExtras() {
+  const [n, q] = await Promise.all([
+    apiFetch('/api/settings/notify').then((r) => r.json()).catch(() => ({})),
+    apiFetch('/api/settings/queue').then((r) => r.json()).catch(() => ({})),
+  ]);
+  notifyOn = Boolean(n.on);
+  if (Array.isArray(q.times)) slots = q.times;
+  renderOnboarding();
+}
+$('#onboardHide').addEventListener('click', () => {
+  localStorage.setItem(ONBOARD_KEY, '1');
+  $('#onboard').hidden = true;
+});
+setTimeout(loadOnboardingExtras, 1500);
+window.addEventListener('hashchange', () => location.hash.startsWith('#create') && renderOnboarding());
 
 async function loadIdeas() {
   try {
