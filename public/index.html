@@ -346,6 +346,14 @@
       <p class="muted" data-en="The language of the app's buttons and messages.">App-ലെ buttons-ന്റെയും messages-ന്റെയും ഭാഷ.</p>
       <div class="lang-switch big" role="group" aria-label="Language"><button type="button" data-lang="en">English</button><button type="button" data-lang="ml">മലയാളം</button></div>
     </section>
+    <section data-stab="account" class="card danger-card">
+      <div class="card-title"><h2 data-en="Delete account">Account delete ചെയ്യുക</h2></div>
+      <p class="muted" data-en="Deletes your account with all connected channels (and their access tokens), posts, uploaded files, clients, designs and settings, and cancels your plan. This cannot be undone. Posts already published on Instagram, Facebook or YouTube stay there.">നിങ്ങളുടെ account, connect ചെയ്ത എല്ലാ channels (access tokens സഹിതം), posts, upload ചെയ്ത files, clients, settings എല്ലാം delete ആകും, plan cancel ആകും. തിരിച്ചെടുക്കാൻ പറ്റില്ല. Instagram, Facebook, YouTube-ൽ ഇതിനകം post ചെയ്തവ അവിടെ തന്നെ ഉണ്ടാകും.</p>
+      <form id="delForm" class="bio-form">
+        <label class="group"><span class="label" data-en="Type your password to confirm">ഉറപ്പിക്കാൻ password type ചെയ്യൂ</span><input class="text" type="password" name="password" autocomplete="current-password" required /></label>
+        <div class="actions" style="justify-content:flex-start"><button type="submit" class="btn danger" data-en="Delete my account">എന്റെ account delete ചെയ്യൂ</button></div>
+      </form>
+    </section>
     <section data-stab="notify" class="card">
       <div class="card-title"><h2>Email alerts</h2><span class="ml" data-en="post failed · login stopped">post fail · login പോയി</span></div>
       <form id="alertForm" class="bio-form">

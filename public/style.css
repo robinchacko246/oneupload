@@ -1381,3 +1381,6 @@ body.auth-page .foot a { color: var(--accent-2); font-weight: 600; }
 .btn.retry { color: #b45309; border-color: #fcd34d; background: #fffbeb; }
 .btn.retry:hover { background: #fef3c7; }
 .prow .msg b.chn { color: var(--text); }
+
+.danger-card { border-color: #fecaca; }
+.danger-card h2 { color: #b91c1c; }

@@ -3558,6 +3558,15 @@ $('#pwForm').addEventListener('submit', async (e) => {
   toast(tr('Password മാറ്റി', 'Password changed'));
 });
 
+$('#delForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!confirm(tr('ഉറപ്പാണോ? ഇത് തിരിച്ചെടുക്കാൻ പറ്റില്ല.', 'Are you sure? This cannot be undone.'))) return;
+  const res = await apiFetch('/api/account/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: e.target.password.value }) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(j.error || 'Could not delete', true);
+  location.href = '/';
+});
+
 // Composer defaults (applied to every new post).
 let defaults = { ytPrivacy: 'public', ytCategory: '22', aiLang: 'mix', postTime: '19:00' };
 async function loadDefaults() {

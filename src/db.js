@@ -602,3 +602,8 @@ export async function setUserName(id, name) {
 export async function setPasswordHash(id, hash) {
   await q('UPDATE users SET password_hash = $2 WHERE id = $1', [id, hash]);
 }
+
+// Deletes a user; every table that belongs to them goes with it (ON DELETE CASCADE).
+export async function deleteUser(id) {
+  await q('DELETE FROM users WHERE id = $1', [id]);
+}

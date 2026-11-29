@@ -272,7 +272,7 @@ async function teamFor(userId) {
   return team;
 }
 // Editors make drafts only; admins can do everything except team and billing.
-const EDITOR_ALLOWED = [/^\/api\/(upload|blob-upload|ai\/caption|ideas|logout|team\/leave|account|account\/password|push\/(subscribe|unsubscribe|test))$/, /^\/api\/ideas\/[^/]+\/delete$/, /^\/api\/jobs\/[^/]+\/edit$/];
+const EDITOR_ALLOWED = [/^\/api\/(upload|blob-upload|ai\/caption|ideas|logout|team\/leave|account|account\/password|account\/delete|push\/(subscribe|unsubscribe|test))$/, /^\/api\/ideas\/[^/]+\/delete$/, /^\/api\/jobs\/[^/]+\/edit$/];
 function roleBlock(req) {
   if (req.role === 'owner') return null;
   const isTeamOrBilling = /^\/api\/(team|billing)(\/|$)/.test(req.path) && !/^\/api\/team\/(leave|me)$/.test(req.path);
@@ -2057,6 +2057,33 @@ app.post(
     }
     if (String(next).length < 8) throw httpError(400, tr(req, 'പുതിയ password കുറഞ്ഞത് 8 അക്ഷരം വേണം', 'The new password must be at least 8 characters'));
     await db.setPasswordHash(req.actorId, hashPassword(String(next)));
+    res.json({ ok: true });
+  }),
+);
+
+// Delete my account: the person's own account (a team member only leaves; an account owner
+// loses all channels, posts, files, clients and settings). The main owner account is protected.
+app.post(
+  '/api/account/delete',
+  asyncRoute(async (req, res) => {
+    const u = await db.getUser(req.actorId);
+    if (!u || !verifyPassword(String(req.body?.password || ''), u.passwordHash)) {
+      await slow();
+      throw httpError(400, tr(req, 'Password തെറ്റാണ്', 'The password is wrong'));
+    }
+    if (u.isOwner) throw httpError(400, 'The main owner account cannot be deleted from the app');
+    if (req.actorId === req.userId) {
+      const s = await db.getSettings(u.id);
+      if (s.billing?.subscriptionId && s.billing.status === 'active') await cancelSubscription(s.billing.subscriptionId).catch((err) => console.error('[delete] cancel', err.message));
+      for (const p of await db.listPosts(u.id, 5000)) {
+        await deleteSourceVideo(p.mediaSource).catch(() => {});
+        await deleteSourceVideo(p.retrySource).catch(() => {});
+      }
+      for (const w of await db.listWorkspaces(u.id)) if (w.brand.logoUrl) await blobDel(w.brand.logoUrl).catch(() => {});
+    }
+    await db.deleteUser(u.id);
+    teamCache.delete(u.id);
+    res.clearCookie(SESSION_COOKIE, { path: '/' });
     res.json({ ok: true });
   }),
 );
