@@ -648,10 +648,19 @@ async function downloadBlob(url, dest) {
 }
 
 // source { kind: 'ig', channelId, mediaId }: a video on the user's own Instagram account.
-async function igSourceMedia(userId, source) {
-  const ch = db.withSecret(await db.getChannel(userId, source.channelId));
-  if (!ch) throw new Error('The Instagram account this video comes from is no longer connected');
-  return instagramMediaUrl(pageFromChannel(ch), source.mediaId);
+// If that channel was disconnected and connected again it has a new id, so the user's other
+// Instagram channels are tried: only the account that owns the post can read it.
+async function igSourceMedia(userId, source, fields) {
+  const ch = await db.getChannel(userId, source.channelId);
+  const others = ch ? [] : (await db.listChannels(userId)).filter((c) => c.platform === 'instagram');
+  for (const c of ch ? [ch] : others) {
+    try {
+      return await instagramMediaUrl(pageFromChannel(db.withSecret(c)), source.mediaId, fields);
+    } catch (e) {
+      if (ch) throw e;
+    }
+  }
+  throw new Error('The Instagram account this video comes from is no longer connected. Connect it again.');
 }
 
 async function downloadTo(url, dest) {
@@ -823,9 +832,7 @@ app.get(
     res.set('Cache-Control', 'private, max-age=3000');
     if (m.kind === 'blob') return res.redirect(302, await signedBlobUrl(m.url));
     if (m.kind === 'ig') {
-      const ch = db.withSecret(await db.getChannel(req.userId, m.channelId));
-      if (!ch) return res.status(404).end();
-      const info = await instagramMediaUrl(pageFromChannel(ch), m.mediaId, 'thumbnail_url,media_url,media_type').catch(() => null);
+      const info = await igSourceMedia(req.userId, m, 'thumbnail_url,media_url,media_type').catch(() => null);
       const url = info?.thumbnail_url || (info?.media_type === 'IMAGE' ? info.media_url : null);
       return url ? res.redirect(302, url) : res.status(404).end();
     }
