@@ -257,6 +257,7 @@ function showFile(file) {
   $('#fileTags').innerHTML = `<span class="tag ${tooBig ? 'bad' : ''}">${mb(file.size)}${tooBig ? tr(' · 300 MB-യിൽ കൂടുതൽ', ' · over 300 MB') : ''}</span>`;
   preview.src = URL.createObjectURL(file);
   preview.play().catch(() => {});
+  resetCover(true);
   preview.onloadedmetadata = () => {
     const vertical = preview.videoHeight > preview.videoWidth;
     const short = preview.duration <= 90;
@@ -270,6 +271,7 @@ function showFile(file) {
 }
 
 function clearFile() {
+  resetCover(false);
   picked = [];
   thumbUrls.forEach((u) => URL.revokeObjectURL(u));
   thumbUrls = [];
@@ -660,6 +662,10 @@ async function sendMedia(files, data, onProgress, crop = true) {
 async function sendViaBlob(file, data, onProgress) {
   const blob = await uploadToBlob(file, onProgress);
   const body = Object.fromEntries([...data.entries()].filter(([k]) => k !== 'video'));
+  if (coverChosen) {
+    const cf = await coverFile().catch(() => null);
+    if (cf) body.coverUrl = (await uploadToBlob(cf, () => {})).url;
+  }
   body.blobUrl = blob.url;
   body.fileName = file.name;
   return postUpload(body);
@@ -773,6 +779,8 @@ $$('input[name=mode]').forEach((r) => r.addEventListener('change', updateWhen));
 $('#channelPicker').addEventListener('change', () => {
   if (currentMode() === 'queue') showNextSlot();
   updateWmCheck();
+  renderLocations();
+  loadPlaylists();
 });
 $('#quickTimes').addEventListener('click', (e) => {
   const b = e.target.closest('[data-at]');
@@ -2799,6 +2807,123 @@ $('#recycleForm').addEventListener('submit', async (e) => {
   loadJobs();
 });
 
+// =====================================================================
+//  Cover frame (Reels / Shorts)
+// =====================================================================
+let coverChosen = false;
+function resetCover(show) {
+  coverChosen = false;
+  $('#coverRow').hidden = !show;
+  $('#coverAt').value = 0;
+  $('#coverOffset').value = '';
+  const c = $('#coverPrev');
+  c.getContext('2d').clearRect(0, 0, c.width, c.height);
+}
+function drawCoverPrev() {
+  const c = $('#coverPrev');
+  const vw = preview.videoWidth || 9;
+  const vh = preview.videoHeight || 16;
+  c.height = Math.round((c.width * vh) / vw);
+  c.getContext('2d').drawImage(preview, 0, 0, c.width, c.height);
+}
+$('#coverAt').addEventListener('input', () => {
+  if (!preview.duration) return;
+  preview.pause();
+  const t = (Number($('#coverAt').value) / 1000) * preview.duration;
+  preview.currentTime = t;
+  coverChosen = true;
+  $('#coverOffset').value = String(Math.round(t * 1000));
+  $('#coverTime').textContent = `${tr('Cover', 'Cover')}: ${t.toFixed(1)}s`;
+});
+preview.addEventListener('seeked', () => coverChosen && drawCoverPrev());
+// The chosen frame as a JPEG (full video resolution).
+async function coverFile() {
+  const c = document.createElement('canvas');
+  c.width = preview.videoWidth;
+  c.height = preview.videoHeight;
+  c.getContext('2d').drawImage(preview, 0, 0);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+  return new File([blob], `cover-${Date.now()}.jpg`, { type: 'image/jpeg' });
+}
+
+// =====================================================================
+//  Location tags
+// =====================================================================
+let locations = null;
+async function loadLocations() {
+  try {
+    locations = await apiFetch('/api/locations').then((r) => r.json());
+  } catch {
+    locations = [];
+  }
+  renderLocations();
+}
+function renderLocations() {
+  if (!locations) return;
+  const sel = $('#locSelect');
+  const keep = sel.value;
+  const w = composerWs();
+  const list = [...locations].sort((a, b) => (b.workspaceId === w?.id) - (a.workspaceId === w?.id));
+  sel.innerHTML = `<option value="">${tr('Location ഇല്ല', 'No location')}</option>` + list.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}${l.address ? ` · ${esc(l.address)}` : ''}</option>`).join('');
+  sel.value = list.some((l) => l.id === keep) ? keep : '';
+  $('#locNote').textContent = locations.length
+    ? ''
+    : tr('Location ഉള്ള Facebook Page ഇല്ല. Page settings-ൽ address ചേർത്താൽ ഇവിടെ വരും.', 'None of your Facebook Pages has an address. Add one in the Page settings to use it here.');
+}
+setTimeout(loadLocations, 1200);
+
+// =====================================================================
+//  YouTube playlists (for the first ticked YouTube channel)
+// =====================================================================
+const playlistCache = new Map();
+async function loadPlaylists() {
+  const yt = pickedChannels().find((c) => c.platform === 'youtube');
+  const sel = $('#plSelect');
+  $('#plChannel').value = yt?.id || '';
+  $('#plFor').textContent = yt ? `(${channelLabel(yt)})` : '';
+  if (!yt) {
+    sel.innerHTML = `<option value="">—</option>`;
+    return;
+  }
+  if (!playlistCache.has(yt.id)) playlistCache.set(yt.id, apiFetch(`/api/channels/${encodeURIComponent(yt.id)}/playlists`).then((r) => (r.ok ? r.json() : [])).catch(() => []));
+  const list = await playlistCache.get(yt.id);
+  const keep = sel.value;
+  sel.innerHTML = `<option value="">${tr('Playlist ഇല്ല', 'No playlist')}</option>` + list.map((p) => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('');
+  sel.value = list.some((p) => p.id === keep) ? keep : '';
+}
+document.querySelector('details.more')?.addEventListener('toggle', (e) => e.target.open && loadPlaylists());
+
+// =====================================================================
+//  Email alerts
+// =====================================================================
+async function loadAlerts() {
+  const s = await apiFetch('/api/settings/notify').then((r) => r.json()).catch(() => null);
+  if (!s) return;
+  const f = $('#alertForm');
+  f.on.checked = Boolean(s.on);
+  f.email.value = s.email || '';
+  f.failed.checked = s.failed !== false;
+  f.login.checked = s.login !== false;
+  $('#alertOff').hidden = Boolean(s.configured);
+}
+$('#alertForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const res = await apiFetch('/api/settings/notify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ on: f.on.checked, email: f.email.value, failed: f.failed.checked, login: f.login.checked }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(json.error || 'Could not save', true);
+  toast(tr('Alerts save ചെയ്തു', 'Alerts saved'));
+});
+$('#alertTest').addEventListener('click', async () => {
+  const res = await apiFetch('/api/settings/notify/test', { method: 'POST' });
+  const json = await res.json().catch(() => ({}));
+  toast(res.ok ? tr('Test email അയച്ചു. Inbox നോക്കൂ', 'Test email sent. Check your inbox') : json.error || 'Could not send', !res.ok);
+});
+
 async function loadIdeas() {
   try {
     ideas = await apiFetch('/api/ideas').then((r) => r.json());
@@ -3189,6 +3314,7 @@ function showView(hash) {
   renderSideChannels();
   if (['queue', 'calendar', 'posted', 'channel'].includes(name)) loadJobs();
   if (name === 'channels') {
+    loadAlerts();
     loadStatus().catch(() => {});
     loadConnector();
   }

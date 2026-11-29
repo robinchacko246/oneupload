@@ -490,3 +490,9 @@ export async function deleteWorkspace(userId, id) {
 export async function setChannelWorkspace(userId, channelId, workspaceId) {
   await q('UPDATE channels SET workspace_id = $3 WHERE user_id = $1 AND id = $2', [userId, channelId, workspaceId || null]);
 }
+
+// Users who turned email alerts on.
+export async function usersWithAlerts() {
+  const rows = await q(`SELECT id, email, settings FROM users WHERE (settings->'notify'->>'on')::boolean IS TRUE`);
+  return rows.map((r) => ({ id: r.id, email: r.email, settings: r.settings || {} }));
+}

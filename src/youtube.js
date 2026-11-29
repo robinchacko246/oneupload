@@ -71,7 +71,7 @@ export async function youtubeExchangeCode(code) {
   };
 }
 
-export async function uploadToYouTube(channel, { filePath, title, description, tags, privacy, isShort }, onProgress) {
+export async function uploadToYouTube(channel, { filePath, title, description, tags, privacy, isShort, categoryId, madeForKids, playlistId, thumbnailPath }, onProgress) {
   const yt = apiFor(channel);
   let finalTitle = (title || 'New video').trim();
   let finalDescription = description || '';
@@ -90,9 +90,9 @@ export async function uploadToYouTube(channel, { filePath, title, description, t
           title: finalTitle,
           description: finalDescription.replace(/[<>]/g, '').slice(0, 5000),
           tags: tags?.length ? tags : undefined,
-          categoryId: '22',
+          categoryId: /^\d+$/.test(String(categoryId || '')) ? String(categoryId) : '22',
         },
-        status: { privacyStatus: privacy || 'public', selfDeclaredMadeForKids: false },
+        status: { privacyStatus: privacy || 'public', selfDeclaredMadeForKids: Boolean(madeForKids) },
       },
       media: { body: fs.createReadStream(filePath) },
     },
@@ -105,7 +105,20 @@ export async function uploadToYouTube(channel, { filePath, title, description, t
 
   const id = res.data.id;
   const url = isShort ? `https://youtube.com/shorts/${id}` : `https://youtu.be/${id}`;
-  return { id, url, privacy: res.data.status?.privacyStatus };
+  const notes = [];
+  if (playlistId) {
+    await yt.playlistItems
+      .insert({ part: ['snippet'], requestBody: { snippet: { playlistId, resourceId: { kind: 'youtube#video', videoId: id } } } })
+      .then(() => notes.push('added to playlist'))
+      .catch((err) => notes.push(`not added to the playlist (${err.message})`));
+  }
+  if (thumbnailPath) {
+    await yt.thumbnails
+      .set({ videoId: id, media: { mimeType: 'image/jpeg', body: fs.createReadStream(thumbnailPath) } })
+      .then(() => notes.push('cover set'))
+      .catch((err) => notes.push(`cover not set: ${/verif|permission|forbidden/i.test(err.message) ? 'YouTube allows custom covers only on verified channels (verify the phone number in YouTube Studio)' : err.message}`));
+  }
+  return { id, url, privacy: res.data.status?.privacyStatus, note: notes.length ? `Posted · ${notes.join(' · ')}` : undefined };
 }
 
 export function youtubeIdFromUrl(url) {
@@ -148,4 +161,17 @@ export async function youtubeStats(channel, ids) {
 // Cheap call that fails if the channel's login no longer works.
 export async function youtubeCheck(channel) {
   await apiFor(channel).channels.list({ part: ['id'], mine: true });
+}
+
+// The channel's own playlists (for "add to playlist").
+export async function youtubePlaylists(channel) {
+  const out = [];
+  let pageToken;
+  const yt = apiFor(channel);
+  do {
+    const res = await yt.playlists.list({ part: ['snippet'], mine: true, maxResults: 50, pageToken });
+    for (const p of res.data.items || []) out.push({ id: p.id, title: p.snippet?.title || p.id });
+    pageToken = res.data.nextPageToken;
+  } while (pageToken && out.length < 200);
+  return out;
 }

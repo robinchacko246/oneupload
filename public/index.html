@@ -105,6 +105,15 @@
               </div>
             </div>
           </label>
+          <div class="cover-row" id="coverRow" hidden>
+            <canvas id="coverPrev" width="90" height="160"></canvas>
+            <div class="cover-ctl">
+              <span class="label" data-en="Cover frame (Reel / Short)">Cover frame (Reel / Short)</span>
+              <input type="range" id="coverAt" min="0" max="1000" value="0" />
+              <small class="muted" id="coverTime" data-en="Slide to pick the cover. Instagram uses it; YouTube too on verified channels.">Slide ചെയ്ത് cover തിരഞ്ഞെടുക്കൂ. Instagram ഇത് ഉപയോഗിക്കും; verified YouTube channels-ലും.</small>
+              <input type="hidden" name="coverOffset" id="coverOffset" value="" />
+            </div>
+          </div>
 
           <div class="group">
             <span class="label">Type</span>
@@ -142,6 +151,11 @@
             <span class="label">First comment <small class="muted" data-en="(optional · Instagram &amp; Facebook · e.g. hashtags)">(optional · Instagram &amp; Facebook · ഉദാ: hashtags)</small></span>
             <textarea name="firstComment" rows="2" maxlength="2200" placeholder="#kerala #travel #reels"></textarea>
           </div>
+          <div class="group" id="locGroup">
+            <span class="label">📍 Location <small class="muted" data-en="(Instagram + Facebook photo posts and Reels)">(Instagram + Facebook photos, Reels)</small></span>
+            <select class="text" name="locationId" id="locSelect"><option value="">—</option></select>
+            <small class="muted" id="locNote"></small>
+          </div>
 
           <details class="more">
             <summary>
@@ -160,6 +174,29 @@
                   <option value="private">Private</option>
                 </select>
               </label>
+              <label><span class="label">Category</span>
+                <select class="text" name="ytCategory">
+                  <option value="22">People &amp; Blogs</option>
+                  <option value="19">Travel &amp; Events</option>
+                  <option value="26">Howto &amp; Style</option>
+                  <option value="24">Entertainment</option>
+                  <option value="1">Film &amp; Animation</option>
+                  <option value="2">Autos &amp; Vehicles</option>
+                  <option value="10">Music</option>
+                  <option value="15">Pets &amp; Animals</option>
+                  <option value="17">Sports</option>
+                  <option value="20">Gaming</option>
+                  <option value="23">Comedy</option>
+                  <option value="25">News &amp; Politics</option>
+                  <option value="27">Education</option>
+                  <option value="28">Science &amp; Technology</option>
+                </select>
+              </label>
+              <label><span class="label">Playlist <small class="muted" id="plFor"></small></span>
+                <select class="text" name="playlistId" id="plSelect"><option value="">—</option></select>
+                <input type="hidden" name="playlistChannel" id="plChannel" value="" />
+              </label>
+              <label class="bio-check"><input type="checkbox" name="madeForKids" value="1" /> <span data-en="Made for kids">കുട്ടികൾക്കുള്ളത് (Made for kids)</span></label>
             </div>
           </details>
 
@@ -385,6 +422,20 @@
           <b>Facebook Page</b><small>Facebook login</small>
         </a>
       </div>
+    </section>
+    <section class="card">
+      <div class="card-title"><h2>Email alerts</h2><span class="ml" data-en="post failed · login stopped">post fail · login പോയി</span></div>
+      <form id="alertForm" class="bio-form">
+        <p class="muted" id="alertOff" hidden data-en="Email sending is not set up yet: add RESEND_API_KEY in Vercel (free at resend.com).">Email അയക്കാൻ ഇതുവരെ set up ചെയ്തിട്ടില്ല: Vercel-ൽ RESEND_API_KEY ചേർക്കണം (resend.com-ൽ free).</p>
+        <label class="bio-check"><input type="checkbox" name="on" /> <span data-en="Send me email alerts">Email alerts അയക്കുക</span></label>
+        <label class="group"><span class="label">Email</span><input class="text" type="email" name="email" maxlength="200" /></label>
+        <label class="bio-check"><input type="checkbox" name="failed" checked /> <span data-en="When a post fails (after automatic retries)">Post fail ആയാൽ (auto retry കഴിഞ്ഞിട്ടും)</span></label>
+        <label class="bio-check"><input type="checkbox" name="login" checked /> <span data-en="When a channel login stops working (checked every 3 hours)">Channel login പോയാൽ (3 മണിക്കൂറിൽ ഒരിക്കൽ നോക്കും)</span></label>
+        <div class="actions">
+          <button type="button" class="btn" id="alertTest" data-en="Send test email">Test email അയക്കൂ</button>
+          <button type="submit" class="btn-primary" style="width:auto;padding:12px 26px">Save</button>
+        </div>
+      </form>
     </section>
     <section class="card">
       <div class="card-title"><h2>Clients</h2><button class="btn small" id="wsNew" type="button">＋ New client</button></div>

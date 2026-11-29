@@ -1231,3 +1231,9 @@ textarea, input.text, select.text { background: #1a1a1a; }
 .tpl { display: grid; gap: 4px; justify-items: center; padding: 6px; border-radius: 12px; border: 2px solid transparent; background: var(--panel-2, #1b1b1b); color: inherit; cursor: pointer; font-size: 12px; }
 .tpl canvas { width: 100%; height: auto; border-radius: 6px; display: block; }
 .tpl.on { border-color: var(--accent, #8b5cf6); }
+
+/* ---------- cover picker ---------- */
+.cover-row { display: flex; gap: 14px; align-items: center; margin-top: 10px; padding: 10px; border: 1px solid var(--line, #2a2a2a); border-radius: 14px; }
+.cover-row canvas { width: 72px; height: auto; border-radius: 8px; background: #000; flex: none; }
+.cover-ctl { display: grid; gap: 6px; flex: 1; }
+.cover-ctl input[type=range] { width: 100%; }

@@ -17,6 +17,7 @@ import { getAnalytics } from './analytics.js';
 import { mcpHandler } from './mcp.js';
 import { aiConfigured, writeCaption } from './ai.js';
 import { canWatermarkVideo, watermarkVideo } from './watermark.js';
+import { notifyConfigured, sendEmail } from './notify.js';
 import { migrateLegacyData } from './migrate.js';
 import {
   deleteYouTubeVideo,
@@ -27,6 +28,7 @@ import {
   youtubeExchangeCode,
   youtubeIdFromUrl,
   youtubeCheck,
+  youtubePlaylists,
 } from './youtube.js';
 import {
   deleteFacebookPost,
@@ -39,6 +41,7 @@ import {
   pageFromChannel,
   addFirstComment,
   metaCheck,
+  pageLocation,
   publishFacebookPhotos,
   publishInstagramMedia,
   publishInstagramStory,
@@ -414,6 +417,7 @@ app.get(
       metaConfigured: metaConfigured(),
       aiCaptions: aiConfigured(),
       videoWatermark: canWatermarkVideo(),
+      emailAlerts: notifyConfigured(),
       storageWarning: config.onVercel && !useBlob ? 'No Vercel Blob store is connected, so uploads will not work.' : null,
     });
   }),
@@ -484,6 +488,14 @@ function readFields(b) {
     firstComment: String(b.firstComment || '').trim().slice(0, 2200),
     // Put the client's logo on videos (photos get it in the browser before upload).
     watermark: b.watermark === true || b.watermark === '1' || b.watermark === 'on',
+    // Location tag: the id of a Facebook Page that has an address (Instagram + Facebook photo posts).
+    locationId: /^\d{5,25}$/.test(String(b.locationId || '')) ? String(b.locationId) : '',
+    // YouTube extras.
+    ytCategory: /^\d{1,3}$/.test(String(b.ytCategory || '')) ? String(b.ytCategory) : '22',
+    madeForKids: b.madeForKids === true || b.madeForKids === '1' || b.madeForKids === 'on',
+    playlist: b.playlistId && b.playlistChannel ? { channelId: String(b.playlistChannel), playlistId: String(b.playlistId) } : null,
+    // Cover frame for Reels (milliseconds into the video).
+    coverOffset: Math.max(0, Math.round(Number(b.coverOffset) || 0)),
     // "now" = post right away, "schedule" = post at scheduledAt, "draft" = keep for later.
     mode: ['schedule', 'draft', 'queue'].includes(b.mode) ? b.mode : 'now',
     scheduledAt: b.scheduledAt ? new Date(b.scheduledAt) : null,
@@ -543,6 +555,11 @@ function inputFromPost(post) {
     privacy: i.privacy || 'public',
     firstComment: i.firstComment || '',
     watermark: Boolean(i.watermark),
+    locationId: i.locationId || '',
+    ytCategory: i.ytCategory || '22',
+    madeForKids: Boolean(i.madeForKids),
+    playlist: i.playlist || null,
+    coverOffset: i.coverOffset || 0,
   };
 }
 
@@ -564,7 +581,7 @@ async function createPost(userId, fields, source, fileName, mediaKinds = []) {
     type: fields.type,
     caption: fields.caption,
     fileName,
-    input: { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment, watermark: fields.watermark },
+    input: { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment, watermark: fields.watermark, locationId: fields.locationId, ytCategory: fields.ytCategory, madeForKids: fields.madeForKids, playlist: fields.playlist, coverOffset: fields.coverOffset },
     targets,
     mediaSource: later ? source : null, // the video waits in storage until it is posted
   });
@@ -609,7 +626,8 @@ app.post('/api/upload', (req, res) => {
       return startPost(req, res, fields, { kind: 'multi', items }, name, items.map((i) => i.media)).catch((e) => sendError(res, e));
     }
     if (!isBlobUrl(b.blobUrl)) return res.status(400).json({ error: 'Bad video URL' });
-    return startPost(req, res, fields, { kind: 'blob', url: String(b.blobUrl) }, String(b.fileName || 'video.mp4')).catch((e) =>
+    const cover = isBlobUrl(b.coverUrl) ? String(b.coverUrl) : undefined;
+    return startPost(req, res, fields, { kind: 'blob', url: String(b.blobUrl), cover }, String(b.fileName || 'video.mp4')).catch((e) =>
       sendError(res, e),
     );
   }
@@ -691,6 +709,7 @@ async function deleteSourceVideo(source) {
   if (!source) return;
   if (source.kind === 'multi') return void (await Promise.all(source.items.map((i) => deleteSourceVideo(i))));
   if (source.kind === 'blob') await blobDel(source.url).catch(() => {});
+  if (source.cover) await blobDel(source.cover).catch(() => {});
   if (source.kind === 'file' && source.path) fs.rmSync(source.path, { force: true });
 }
 
@@ -757,6 +776,18 @@ async function runPost(post, input, source, only = null) {
       videoUrl = publicMediaUrl(source.name);
     }
 
+    // Cover image chosen in the composer.
+    let coverPath = null;
+    let coverUrl = null;
+    if (source.cover && !items) {
+      coverPath = path.join(config.paths.uploads, `${post.id}-cover.jpg`);
+      await downloadBlob(source.cover, coverPath).then(
+        () => extraTemp.push(coverPath),
+        () => (coverPath = null),
+      );
+      coverUrl = await signedBlobUrl(source.cover).catch(() => null);
+    }
+
     // Client logo on the video.
     if (input.watermark && filePath && !items) {
       const wm = await watermarkVideoFor(post, filePath, (msg) => keys.forEach((k) => update(k, { message: msg }))).catch((err) => {
@@ -785,7 +816,18 @@ async function runPost(post, input, source, only = null) {
         if (items) throw new Error('YouTube does not accept photo posts');
         return uploadToYouTube(
           ch,
-          { filePath, title: input.ytTitle, description: input.ytDescription || input.caption, tags: input.tags, privacy: input.privacy, isShort },
+          {
+            filePath,
+            title: input.ytTitle,
+            description: input.ytDescription || input.caption,
+            tags: input.tags,
+            privacy: input.privacy,
+            isShort,
+            categoryId: input.ytCategory,
+            madeForKids: input.madeForKids,
+            playlistId: input.playlist?.channelId === key ? input.playlist.playlistId : null,
+            thumbnailPath: coverPath,
+          },
           (pct) => update(key, { message: `Uploading ${pct}%`, progress: pct }),
         );
       }
@@ -797,10 +839,10 @@ async function runPost(post, input, source, only = null) {
         return publishInstagramStory(page, items[0], status);
       }
       if (ch.platform === 'instagram') {
-        if (items) return publishInstagramMedia(page, { items, caption: input.caption }, status);
-        return uploadToInstagram(page, { filePath, caption: input.caption, publicVideoUrl: videoUrl }, status);
+        if (items) return publishInstagramMedia(page, { items, caption: input.caption, locationId: input.locationId }, status);
+        return uploadToInstagram(page, { filePath, caption: input.caption, publicVideoUrl: videoUrl, locationId: input.locationId, coverUrl, thumbOffset: input.coverOffset }, status);
       }
-      if (items) return publishFacebookPhotos(page, { items, caption: input.caption }, status);
+      if (items) return publishFacebookPhotos(page, { items, caption: input.caption, place: input.locationId }, status);
       return uploadToFacebook(page, { filePath, title: input.ytTitle, description: input.caption, isShort }, status);
     };
 
@@ -842,6 +884,8 @@ async function runPost(post, input, source, only = null) {
       await db.patchTarget(post.id, k, post.targets[k]).catch(() => {});
     }
     const failed = Object.values(post.targets).some((t) => t.state === 'error');
+    const finalFails = keys.filter((k) => post.targets[k].state === 'error' && !post.targets[k].retryAt);
+    if (finalFails.length) waitUntil(alertFailure(post, finalFails).catch((err) => console.error('[alert]', err.message)));
     const latest = (await db.getPost(post.userId, post.id).catch(() => null)) || post;
     latest.targets = { ...latest.targets, ...post.targets };
     latest.status = 'posted';
@@ -1151,6 +1195,12 @@ async function editPost(userId, id, b) {
       privacy: b.privacy ?? post.input?.privacy,
       firstComment: b.firstComment ?? post.input?.firstComment,
       watermark: b.watermark ?? post.input?.watermark,
+      locationId: b.locationId ?? post.input?.locationId,
+      ytCategory: b.ytCategory ?? post.input?.ytCategory,
+      madeForKids: b.madeForKids ?? post.input?.madeForKids,
+      playlistId: b.playlistId ?? post.input?.playlist?.playlistId,
+      playlistChannel: b.playlistChannel ?? post.input?.playlist?.channelId,
+      coverOffset: b.coverOffset ?? post.input?.coverOffset,
       mode: b.mode ?? (post.status === 'scheduled' ? 'schedule' : 'draft'),
       scheduledAt: b.scheduledAt ?? post.scheduledAt,
     });
@@ -1163,7 +1213,7 @@ async function editPost(userId, id, b) {
     post.caption = fields.caption;
     post.status = state;
     post.scheduledAt = fields.mode === 'schedule' ? fields.scheduledAt.toISOString() : null;
-    post.input = { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment, watermark: fields.watermark };
+    post.input = { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment, watermark: fields.watermark, locationId: fields.locationId, ytCategory: fields.ytCategory, madeForKids: fields.madeForKids, playlist: fields.playlist, coverOffset: fields.coverOffset };
     post.claimedAt = null;
     return publicPost(await db.savePost(post));
 }
@@ -1465,6 +1515,7 @@ app.all(
     lastTick = Date.now();
     maybeCleanupStorage();
     maybeRunRules();
+    maybeLoginAlerts();
     res.json({ ok: true, started: await runDuePosts() });
   }),
 );
@@ -1798,6 +1849,123 @@ app.post(
   }),
 );
 
+// ---------- location tags ----------
+// Connected Facebook Pages that have an address can be used as a post's location.
+const locCache = new Map();
+app.get(
+  '/api/locations',
+  asyncRoute(async (req, res) => {
+    const hit = locCache.get(req.userId);
+    if (hit && Date.now() - hit.at < 30 * 60 * 1000 && req.query.refresh !== '1') return res.json(hit.list);
+    const channels = (await db.listChannels(req.userId)).filter((c) => c.platform !== 'youtube');
+    const seen = new Set();
+    const list = [];
+    for (const c of channels) {
+      const page = pageFromChannel(db.withSecret(c));
+      if (!page.id || seen.has(page.id)) continue;
+      seen.add(page.id);
+      const loc = await pageLocation(page).catch(() => null);
+      if (loc) list.push({ ...loc, workspaceId: c.workspaceId || null });
+    }
+    locCache.set(req.userId, { at: Date.now(), list });
+    res.json(list);
+  }),
+);
+
+// ---------- YouTube playlists ----------
+app.get(
+  '/api/channels/:id/playlists',
+  asyncRoute(async (req, res) => {
+    const ch = await db.getChannel(req.userId, req.params.id);
+    if (!ch || ch.platform !== 'youtube') throw httpError(404, 'YouTube channel not found');
+    res.json(await youtubePlaylists(db.withSecret(ch)));
+  }),
+);
+
+// ---------- email alerts ----------
+async function alertFailure(post, keys) {
+  const s = await db.getSettings(post.userId);
+  const n = s.notify || {};
+  if (!n.on || n.failed === false || !n.email || !notifyConfigured()) return;
+  const lines = keys.map((k) => `✕ ${post.targets[k].channelName || post.targets[k].platform}: ${post.targets[k].message || 'failed'}`);
+  const title = (post.caption || post.fileName || 'A post').split('\n')[0].slice(0, 60);
+  await sendEmail(n.email, `⚠ Post failed: ${title}`, [`This post could not be published:`, `“${title}”`, ...lines, 'You can retry it from the Sent page.'], `${config.baseUrl}/#posted`);
+}
+
+// Login checks for everyone with alerts on (from the timer, every 3 hours). Only new problems are emailed.
+async function checkChannel(c) {
+  const ch = db.withSecret(c);
+  try {
+    if (c.platform === 'youtube') await youtubeCheck(ch);
+    else await metaCheck(pageFromChannel(ch));
+    return { ok: true };
+  } catch (err) {
+    const msg = String(err.message || err);
+    return looksTemporary(msg) ? { ok: true } : { ok: false, error: msg.slice(0, 200) };
+  }
+}
+async function loginAlerts() {
+  if (!notifyConfigured()) return 0;
+  let sent = 0;
+  for (const u of await db.usersWithAlerts()) {
+    const n = u.settings.notify || {};
+    if (n.login === false || !n.email) continue;
+    const channels = await db.listChannels(u.id);
+    const bad = [];
+    for (const c of channels) {
+      const r = await checkChannel(c);
+      if (!r.ok) bad.push({ id: c.id, name: c.username ? `@${c.username}` : c.name, platform: c.platform, error: r.error });
+    }
+    const before = new Set(u.settings.alertState?.bad || []);
+    const fresh = bad.filter((b) => !before.has(b.id));
+    if (fresh.length) {
+      await sendEmail(
+        n.email,
+        `⚠ Reconnect needed: ${fresh.map((b) => b.name).join(', ')}`,
+        ['The login stopped working for:', ...fresh.map((b) => `• ${b.name} (${b.platform}): ${b.error}`), 'Scheduled posts to these channels will fail until you connect them again on the Channels page.'],
+        `${config.baseUrl}/#channels`,
+      ).then(() => sent++);
+    }
+    await db.saveSettings(u.id, { alertState: { bad: bad.map((b) => b.id), at: new Date().toISOString() } });
+  }
+  return sent;
+}
+let lastLoginCheck = 0;
+function maybeLoginAlerts() {
+  if (Date.now() - lastLoginCheck < 3 * 60 * 60 * 1000) return;
+  lastLoginCheck = Date.now();
+  waitUntil(loginAlerts().catch((err) => console.error('[alerts]', err.message)));
+}
+
+app.get(
+  '/api/settings/notify',
+  asyncRoute(async (req, res) => {
+    const [s, u] = await Promise.all([db.getSettings(req.userId), db.getUser(req.userId)]);
+    res.json({ on: false, failed: true, login: true, email: u?.email || '', ...(s.notify || {}), configured: notifyConfigured() });
+  }),
+);
+
+app.post(
+  '/api/settings/notify',
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const email = String(b.email || '').trim().slice(0, 200);
+    if (b.on && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw httpError(400, 'Enter a valid email address');
+    const notify = { on: Boolean(b.on), failed: b.failed !== false, login: b.login !== false, email };
+    res.json({ ...(await db.saveSettings(req.userId, { notify })).notify, configured: notifyConfigured() });
+  }),
+);
+
+app.post(
+  '/api/settings/notify/test',
+  asyncRoute(async (req, res) => {
+    const n = (await db.getSettings(req.userId)).notify || {};
+    if (!n.email) throw httpError(400, 'Save an email address first');
+    await sendEmail(n.email, '✅ One Upload alerts are working', ['This is a test alert from One Upload.', 'You will get an email when a post fails or a channel login stops working.'], config.baseUrl);
+    res.json({ ok: true });
+  }),
+);
+
 // ---------- storage cleanup (Vercel Blob) ----------
 // Posted media is deleted right after posting. This also deletes (1) media of failed posts once
 // the 24-hour Retry window is over and (2) uploads that never became a post (left older than a day).
@@ -1808,7 +1976,7 @@ const blobPathOf = (url) => {
     return '';
   }
 };
-const sourceUrls = (s) => (!s ? [] : s.kind === 'multi' ? (s.items || []).flatMap(sourceUrls) : s.kind === 'blob' ? [s.url] : []);
+const sourceUrls = (s) => (!s ? [] : s.kind === 'multi' ? (s.items || []).flatMap(sourceUrls) : [...(s.kind === 'blob' ? [s.url] : []), ...(s.cover ? [s.cover] : [])]);
 
 async function listUploads() {
   const out = [];

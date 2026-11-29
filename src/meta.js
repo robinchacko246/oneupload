@@ -294,7 +294,7 @@ export async function uploadToFacebook(page, { filePath, title, description, isS
 
 // ---------------- Instagram ----------------
 
-export async function uploadToInstagram(page, { filePath, caption, publicVideoUrl, shareToFeed = true }, onStatus) {
+export async function uploadToInstagram(page, { filePath, caption, publicVideoUrl, shareToFeed = true, locationId, coverUrl, thumbOffset }, onStatus) {
   if (!page) throw new Error('Facebook/Instagram is not connected');
   if (!page.ig) throw new Error(`The Page "${page.name}" has no Instagram Business/Creator account linked`);
 
@@ -305,6 +305,9 @@ export async function uploadToInstagram(page, { filePath, caption, publicVideoUr
     share_to_feed: String(shareToFeed),
     access_token: token,
   };
+  if (locationId) params.location_id = String(locationId);
+  if (coverUrl) params.cover_url = coverUrl;
+  else if (Number(thumbOffset) > 0) params.thumb_offset = String(Math.round(Number(thumbOffset)));
 
   // Two ways to hand Instagram the video:
   //  - "url": Instagram downloads it from a public https link (most reliable when we have one)
@@ -389,7 +392,7 @@ async function waitForContainer(id, token, onStatus, label = 'Instagram is proce
 }
 
 // items: [{ kind: 'image' | 'video', url }] — 1 item = single photo post, 2–10 = carousel.
-export async function publishInstagramMedia(page, { items, caption }, onStatus) {
+export async function publishInstagramMedia(page, { items, caption, locationId }, onStatus) {
   if (!page) throw new Error('Facebook/Instagram is not connected');
   if (!page.ig) throw new Error(`The Page "${page.name}" has no Instagram Business/Creator account linked`);
   const token = page.accessToken;
@@ -399,7 +402,7 @@ export async function publishInstagramMedia(page, { items, caption }, onStatus) 
   let container;
   if (items.length === 1 && items[0].kind === 'image') {
     onStatus?.('Instagram is fetching the photo');
-    container = await graphPost(`/${igId}/media`, { image_url: items[0].url, caption: text, access_token: token });
+    container = await graphPost(`/${igId}/media`, { image_url: items[0].url, caption: text, access_token: token, ...(locationId ? { location_id: String(locationId) } : {}) });
     await waitForContainer(container.id, token, onStatus);
   } else {
     // Each photo/video becomes a carousel item first.
@@ -422,6 +425,7 @@ export async function publishInstagramMedia(page, { items, caption }, onStatus) 
       children: children.join(','),
       caption: text,
       access_token: token,
+      ...(locationId ? { location_id: String(locationId) } : {}),
     });
     await waitForContainer(container.id, token, onStatus);
   }
@@ -525,7 +529,7 @@ export async function publishFacebookStory(page, item, onStatus) {
 // ---------------- Facebook Page photos ----------------
 
 // items: photos only. 1 photo = photo post; several = one post with all photos attached.
-export async function publishFacebookPhotos(page, { items, caption }, onStatus) {
+export async function publishFacebookPhotos(page, { items, caption, place }, onStatus) {
   if (!page) throw new Error('Facebook is not connected');
   const token = page.accessToken;
   const photos = items.filter((i) => i.kind === 'image');
@@ -533,7 +537,7 @@ export async function publishFacebookPhotos(page, { items, caption }, onStatus) 
 
   if (photos.length === 1) {
     onStatus?.('Posting photo to Facebook Page');
-    const r = await graphPost(`/${page.id}/photos`, { url: photos[0].url, caption: caption || '', access_token: token });
+    const r = await graphPost(`/${page.id}/photos`, { url: photos[0].url, caption: caption || '', access_token: token, ...(place ? { place: String(place) } : {}) });
     const id = r.post_id || r.id;
     return { id, url: `https://www.facebook.com/${id}`, pageId: page.id };
   }
@@ -545,7 +549,7 @@ export async function publishFacebookPhotos(page, { items, caption }, onStatus) 
     ids.push(r.id);
   }
   onStatus?.('Publishing Facebook post');
-  const params = { message: caption || '', access_token: token };
+  const params = { message: caption || '', access_token: token, ...(place ? { place: String(place) } : {}) };
   ids.forEach((id, i) => (params[`attached_media[${i}]`] = JSON.stringify({ media_fbid: id })));
   const post = await graphPost(`/${page.id}/feed`, params);
   return { id: post.id, url: `https://www.facebook.com/${post.id}`, pageId: page.id };
@@ -570,4 +574,12 @@ export async function addFirstComment(page, platform, postId, message) {
 export async function metaCheck(page) {
   if (!page?.accessToken) throw new Error('Not connected');
   await graphGet(`/${page.ig ? page.ig.id : page.id}`, { fields: 'id', access_token: page.accessToken });
+}
+
+// The Page's own address, if it has one (a Page with a location can be used as a post's location tag).
+export async function pageLocation(page) {
+  const p = await graphGet(`/${page.id}`, { fields: 'name,location,single_line_address', access_token: page.accessToken });
+  const l = p.location || {};
+  if (!l.city && !l.street && !l.latitude && !p.single_line_address) return null;
+  return { id: String(page.id), name: p.name, address: p.single_line_address || [l.street, l.city].filter(Boolean).join(', ') };
 }
