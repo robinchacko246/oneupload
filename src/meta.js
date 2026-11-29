@@ -14,9 +14,10 @@ const SCOPES = [
   // Needed for view counts in Analytics. Not in the current App Review submission,
   // so only asked for when META_INSIGHTS=1 (turn on once it is approved).
   ...(process.env.META_INSIGHTS === '1' ? ['instagram_manage_insights'] : []),
-  // Needed for "First comment". Also not in the current App Review submission: only asked for
-  // when META_COMMENTS=1 (works for app admins/testers now, for everyone once approved).
-  ...(process.env.META_COMMENTS === '1' ? ['instagram_manage_comments', 'pages_manage_engagement'] : []),
+  // Needed for "First comment". Facebook rejects the whole login ("Invalid Scopes") unless these two
+  // permissions are first added to the app's use case in the Meta dashboard, so they are only asked
+  // for when META_COMMENT_SCOPES=1 (set it after adding them there).
+  ...(process.env.META_COMMENT_SCOPES === '1' ? ['instagram_manage_comments', 'pages_manage_engagement'] : []),
 ];
 
 const GRAPH = () => `https://graph.facebook.com/${config.meta.version}`;
