@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Delete your data · One Upload</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
   <style>
     .doc { max-width: 720px; margin: 40px auto; padding: 0 20px 60px; }
@@ -12,11 +15,14 @@
     .doc h1 { margin: 0 0 6px; font-size: 26px; }
     .doc h2 { font-size: 17px; margin: 26px 0 8px; }
     .doc p, .doc li { color: var(--muted); font-size: 15px; }
-    .doc a { color: #c4b5fd; }
+    .doc a { color: #ea580c; font-weight: 600; }
   </style>
 </head>
-<body>
-  <div class="bg"><span></span><span></span><span></span></div>
+<body class="site">
+  <header class="site-nav"><div class="site-wrap">
+    <a class="site-logo" href="/"><i><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></i><span>One <b>Upload</b></span></a>
+    <nav><a href="/login.html">Log in</a><a class="site-cta" href="/login.html?mode=register&amp;plan=trial">Start free trial</a></nav>
+  </div></header>
   <div class="doc">
     <div class="card">
       <h1>How to delete your data</h1>
@@ -43,5 +49,6 @@
       <p>See also the <a href="/privacy.html">privacy policy</a>.</p>
     </div>
   </div>
+  <footer class="site-foot"><div class="site-wrap"><span>© 2026 One Upload · Made in Kothamangalam, Kerala</span><nav><a href="/">Home</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/data-deletion.html">Data deletion</a></nav></div></footer>
 </body>
 </html>
