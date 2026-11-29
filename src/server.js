@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import express from 'express';
 import multer from 'multer';
-import { del as blobDel, get as blobGet, put as blobPut, issueSignedToken, presignUrl } from '@vercel/blob';
+import { del as blobDel, get as blobGet, list as blobList, put as blobPut, issueSignedToken, presignUrl } from '@vercel/blob';
 import { handleUpload } from '@vercel/blob/client';
 import { waitUntil } from '@vercel/functions';
 import { config } from './config.js';
@@ -34,6 +34,7 @@ import {
   metaConfigured,
   metaExchangeCode,
   pageFromChannel,
+  addFirstComment,
   publishFacebookPhotos,
   publishInstagramMedia,
   publishInstagramStory,
@@ -218,7 +219,7 @@ const OPEN_PATHS = new Set([
 
 // Everything below needs a logged-in user (req.userId).
 app.use((req, res, next) => {
-  if (OPEN_PATHS.has(req.path)) return next();
+  if (OPEN_PATHS.has(req.path) || req.path.startsWith('/b/')) return next();
   (async () => {
     req.userId = sessionUserId(req) || (await basicAuthOwner(req));
     if (req.userId) return next();
@@ -473,6 +474,8 @@ function readFields(b) {
       .map((t) => String(t).trim().replace(/^#/, ''))
       .filter(Boolean),
     privacy: ['public', 'unlisted', 'private'].includes(b.privacy) ? b.privacy : 'public',
+    // Posted as a comment right after an Instagram / Facebook post goes out.
+    firstComment: String(b.firstComment || '').trim().slice(0, 2200),
     // "now" = post right away, "schedule" = post at scheduledAt, "draft" = keep for later.
     mode: ['schedule', 'draft'].includes(b.mode) ? b.mode : 'now',
     scheduledAt: b.scheduledAt ? new Date(b.scheduledAt) : null,
@@ -530,6 +533,7 @@ function inputFromPost(post) {
     ytDescription: i.ytDescription || '',
     tags: i.tags || [],
     privacy: i.privacy || 'public',
+    firstComment: i.firstComment || '',
   };
 }
 
@@ -547,7 +551,7 @@ async function createPost(userId, fields, source, fileName, mediaKinds = []) {
     type: fields.type,
     caption: fields.caption,
     fileName,
-    input: { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy },
+    input: { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment },
     targets,
     mediaSource: later ? source : null, // the video waits in storage until it is posted
   });
@@ -760,6 +764,14 @@ async function runPost(post, input, source, only = null) {
           if (post.targets[key].platform === 'youtube' && result.privacy && result.privacy !== input.privacy) {
             message = `Uploaded, but YouTube set it to "${result.privacy}" (unverified Google project). Change it in YouTube Studio.`;
           }
+          const platform = post.targets[key].platform;
+          if (input.firstComment && post.type !== 'story' && ['instagram', 'facebook'].includes(platform)) {
+            update(key, { message: 'Adding the first comment' });
+            await addFirstComment(pageFromChannel(channels[key]), platform, result.id, input.firstComment).then(
+              () => (message += ' · first comment added'),
+              (err) => (message += ` · first comment not added: ${err.message}`),
+            );
+          }
           update(key, { state: 'done', message, url: result.url, postId: result.id, progress: 100 }, true);
         } catch (err) {
           console.error(`[${post.targets[key].platform}]`, err);
@@ -817,7 +829,7 @@ function publicPost(p) {
     platforms: p.targets,
     hasVideo: Boolean(p.mediaSource),
     preview: previewOf(p),
-    settings: { ytTitle: i.ytTitle || '', ytDescription: i.ytDescription || '', tags: i.tags || [], privacy: i.privacy || 'public' },
+    settings: { ytTitle: i.ytTitle || '', ytDescription: i.ytDescription || '', tags: i.tags || [], privacy: i.privacy || 'public', firstComment: i.firstComment || '' },
     canRetry: keptMs < 24 * 60 * 60 * 1000,
   };
 }
@@ -1002,6 +1014,7 @@ async function createPostFromUrls(userId, o) {
       caption: o.caption,
       ytTitle: o.ytTitle,
       privacy: o.privacy,
+      firstComment: o.firstComment,
       mode: o.mode,
       scheduledAt: o.scheduledAt,
     });
@@ -1077,6 +1090,7 @@ async function editPost(userId, id, b) {
       ytDescription: b.ytDescription ?? post.input?.ytDescription,
       tags: b.tags ?? post.input?.tags,
       privacy: b.privacy ?? post.input?.privacy,
+      firstComment: b.firstComment ?? post.input?.firstComment,
       mode: b.mode ?? (post.status === 'scheduled' ? 'schedule' : 'draft'),
       scheduledAt: b.scheduledAt ?? post.scheduledAt,
     });
@@ -1089,7 +1103,7 @@ async function editPost(userId, id, b) {
     post.caption = fields.caption;
     post.status = state;
     post.scheduledAt = fields.mode === 'schedule' ? fields.scheduledAt.toISOString() : null;
-    post.input = { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy };
+    post.input = { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment };
     post.claimedAt = null;
     return publicPost(await db.savePost(post));
 }
@@ -1197,11 +1211,249 @@ app.all(
   asyncRoute(async (req, res) => {
     if (Date.now() - lastTick < 60_000) return res.json({ ok: true, skipped: true });
     lastTick = Date.now();
+    maybeCleanupStorage();
     res.json({ ok: true, started: await runDuePosts() });
   }),
 );
 
-app.get('/api/cron-info', (req, res) => res.json({ url: `${config.baseUrl}/api/cron?key=${cronKey()}` }));
+// ---------- link in bio pages (public at /b/<slug>) ----------
+
+const SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,39}$/;
+const escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+function safeLink(u) {
+  const v = String(u || '').trim();
+  if (/^(tel:|mailto:)/i.test(v)) return v.slice(0, 300);
+  try {
+    const url = new URL(/^[a-z]+:\/\//i.test(v) ? v : `https://${v}`);
+    return ['http:', 'https:'].includes(url.protocol) ? url.toString().slice(0, 500) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readBioData(userId, b) {
+  const channelId = String(b.channelId || '');
+  if (channelId) {
+    const ch = await db.getChannel(userId, channelId);
+    if (!ch || ch.platform !== 'instagram') throw httpError(400, 'Pick one of your Instagram channels');
+  }
+  const links = (Array.isArray(b.links) ? b.links : [])
+    .slice(0, 12)
+    .map((l) => ({ label: String(l?.label || '').trim().slice(0, 60), url: safeLink(l?.url) }))
+    .filter((l) => l.label && l.url);
+  return {
+    title: String(b.title || '').trim().slice(0, 80),
+    bio: String(b.bio || '').trim().slice(0, 300),
+    accent: /^#[0-9a-f]{6}$/i.test(b.accent) ? b.accent : '#c9a46b',
+    channelId,
+    showPosts: b.showPosts !== false,
+    whatsapp: String(b.whatsapp || '').replace(/[^\d]/g, '').slice(0, 15),
+    whatsappText: String(b.whatsappText || '').trim().slice(0, 200),
+    phone: String(b.phone || '').replace(/[^\d+]/g, '').slice(0, 16),
+    links,
+  };
+}
+
+const bioOut = (p) => ({ id: p.id, slug: p.slug, views: p.views, url: `${config.baseUrl}/b/${p.slug}`, ...p.data });
+
+app.get(
+  '/api/bio',
+  asyncRoute(async (req, res) => res.json((await db.listBioPages(req.userId)).map(bioOut))),
+);
+
+app.post(
+  '/api/bio',
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const slug = String(b.slug || '').trim().toLowerCase();
+    if (!SLUG_RE.test(slug)) throw httpError(400, 'Page address: 2–40 letters, numbers, - or _');
+    const data = await readBioData(req.userId, b);
+    if (!data.title) throw httpError(400, 'Add a name for the page');
+    let page;
+    try {
+      page = await db.saveBioPage(req.userId, b.id ? String(b.id) : null, slug, data);
+    } catch (err) {
+      if (err.code === '23505' || /duplicate key/i.test(err.message)) throw httpError(400, 'That page address is taken. Try another.');
+      throw err;
+    }
+    if (!page) throw httpError(404, 'Page not found');
+    bioCache.delete(page.id);
+    res.json(bioOut(page));
+  }),
+);
+
+app.post(
+  '/api/bio/:id/delete',
+  asyncRoute(async (req, res) => {
+    await db.deleteBioPage(req.userId, req.params.id);
+    res.json({ ok: true });
+  }),
+);
+
+// Latest Instagram posts for a page (cached for a while; the links Instagram gives expire).
+const bioCache = new Map();
+async function bioPosts(page) {
+  const d = page.data;
+  const hit = bioCache.get(page.id);
+  if (hit && Date.now() - hit.at < 15 * 60 * 1000) return hit;
+  const ch = d.channelId ? await db.getChannel(page.userId, d.channelId) : null;
+  let posts = [];
+  if (ch && d.showPosts) {
+    posts = await instagramRecentMedia(pageFromChannel(db.withSecret(ch)), { days: 365, withUrl: true })
+      .then((m) =>
+        m
+          .map((x) => ({ link: x.permalink, img: x.media_type === 'VIDEO' ? x.thumbnail_url : x.media_url, video: x.media_type === 'VIDEO' }))
+          .filter((x) => x.img && x.link)
+          .slice(0, 9),
+      )
+      .catch((err) => {
+        console.error('[bio] posts', err.message);
+        return [];
+      });
+  }
+  const out = { at: Date.now(), posts, avatar: ch?.avatar || null };
+  bioCache.set(page.id, out);
+  return out;
+}
+
+function renderBioPage(page, extra) {
+  const d = page.data;
+  const accent = /^#[0-9a-f]{6}$/i.test(d.accent) ? d.accent : '#c9a46b';
+  const initial = escHtml((d.title || '?').trim().slice(0, 1).toUpperCase());
+  const avatar = extra.avatar
+    ? `<img class="av" src="${escHtml(extra.avatar)}" alt="" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><div class="av ini" hidden>${initial}</div>`
+    : `<div class="av ini">${initial}</div>`;
+  const buttons = [];
+  if (d.whatsapp) {
+    const text = d.whatsappText ? `?text=${encodeURIComponent(d.whatsappText)}` : '';
+    buttons.push(`<a class="btn main" href="https://wa.me/${escHtml(d.whatsapp)}${text}" target="_blank" rel="noopener">WhatsApp</a>`);
+  }
+  if (d.phone) buttons.push(`<a class="btn" href="tel:${escHtml(d.phone)}">Call ${escHtml(d.phone)}</a>`);
+  for (const l of d.links || []) buttons.push(`<a class="btn" href="${escHtml(l.url)}" target="_blank" rel="noopener">${escHtml(l.label)}</a>`);
+  const grid = extra.posts.length
+    ? `<div class="grid">${extra.posts
+        .map((p) => `<a href="${escHtml(p.link)}" target="_blank" rel="noopener"><img src="${escHtml(p.img)}" alt="" loading="lazy">${p.video ? '<span>▶</span>' : ''}</a>`)
+        .join('')}</div>`
+    : '';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escHtml(d.title)}</title>
+<meta name="description" content="${escHtml(d.bio)}">
+<meta property="og:title" content="${escHtml(d.title)}"><meta property="og:description" content="${escHtml(d.bio)}">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#121010;color:#f4eee6;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:44px 20px 40px;text-align:center}
+.av{width:96px;height:96px;border-radius:50%;object-fit:cover;border:3px solid ${accent};display:block;margin:0 auto}
+.ini{display:grid;place-items:center;font-size:40px;font-weight:700;background:#1f1b19}.ini[hidden]{display:none}
+h1{font-family:Georgia,serif;font-weight:400;font-size:28px;margin:16px 0 6px}
+p.bio{color:#b9aea3;white-space:pre-line;line-height:1.5;margin:0 0 24px}
+.btn{display:block;padding:15px 18px;margin:12px 0;border-radius:14px;border:1px solid #3a322d;background:#1c1816;color:#f4eee6;text-decoration:none;font-weight:600}
+.btn:hover{border-color:${accent}}.btn.main{background:${accent};border-color:${accent};color:#141110}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:28px}
+.grid a{position:relative;aspect-ratio:1;overflow:hidden;border-radius:6px;background:#1f1b19}
+.grid img{width:100%;height:100%;object-fit:cover;display:block}
+.grid span{position:absolute;top:6px;right:8px;font-size:13px;text-shadow:0 1px 3px #000}
+footer{margin-top:34px;font-size:12px;color:#6f655d}footer a{color:inherit}
+</style></head><body><main>
+${avatar}
+<h1>${escHtml(d.title)}</h1>
+${d.bio ? `<p class="bio">${escHtml(d.bio)}</p>` : ''}
+${buttons.join('\n')}
+${grid}
+<footer>Made with <a href="${escHtml(config.baseUrl)}">One Upload</a></footer>
+</main></body></html>`;
+}
+
+app.get(
+  '/b/:slug',
+  asyncRoute(async (req, res) => {
+    const page = await db.getBioPageBySlug(String(req.params.slug || ''));
+    if (!page) return res.status(404).type('html').send('<!doctype html><p style="font-family:sans-serif;padding:40px">Page not found</p>');
+    const extra = await bioPosts(page);
+    db.countBioView(page.id).catch(() => {});
+    res.set('Cache-Control', 'public, max-age=60');
+    res.type('html').send(renderBioPage(page, extra));
+  }),
+);
+
+// ---------- storage cleanup (Vercel Blob) ----------
+// Posted media is deleted right after posting. This also deletes (1) media of failed posts once
+// the 24-hour Retry window is over and (2) uploads that never became a post (left older than a day).
+const blobPathOf = (url) => {
+  try {
+    return decodeURIComponent(new URL(url).pathname.replace(/^\//, ''));
+  } catch {
+    return '';
+  }
+};
+const sourceUrls = (s) => (!s ? [] : s.kind === 'multi' ? (s.items || []).flatMap(sourceUrls) : s.kind === 'blob' ? [s.url] : []);
+
+async function listUploads() {
+  const out = [];
+  let cursor;
+  do {
+    const page = await blobList({ prefix: 'uploads/', cursor, limit: 1000 });
+    out.push(...page.blobs);
+    cursor = page.hasMore ? page.cursor : null;
+  } while (cursor);
+  return out;
+}
+
+async function cleanupStorage({ dry = false } = {}) {
+  if (!useBlob) return { expired: 0, orphans: 0 };
+  let expired = 0;
+  for (const p of dry ? [] : await db.expiredRetryPosts()) {
+    await deleteSourceVideo(p.retrySource);
+    p.retrySource = null;
+    await db.savePost(p);
+    expired++;
+  }
+  const sources = await db.sourcesInUse();
+  const inUse = new Set(sources.flatMap(sourceUrls).map(blobPathOf).filter(Boolean));
+  const blobs = await listUploads();
+  const kept = blobs.filter((b) => inUse.has(b.pathname)).length;
+  // Safety: waiting posts with stored files but none of them matched = something is off; delete nothing.
+  if (!kept && sources.some((s) => sourceUrls(s).length)) throw new Error('No stored file matched a waiting post; cleanup skipped');
+  const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+  const orphans = blobs.filter((b) => !inUse.has(b.pathname) && new Date(b.uploadedAt).getTime() < dayAgo);
+  if (!dry) for (let i = 0; i < orphans.length; i += 100) await blobDel(orphans.slice(i, i + 100).map((b) => b.url));
+  const mb = (n) => Math.round(n / 1048576);
+  return { expired, orphans: orphans.length, orphanMB: mb(orphans.reduce((n, b) => n + b.size, 0)), kept, totalFiles: blobs.length, totalMB: mb(blobs.reduce((n, b) => n + b.size, 0)), dry };
+}
+
+let lastCleanup = 0;
+function maybeCleanupStorage() {
+  if (Date.now() - lastCleanup < 60 * 60 * 1000) return;
+  lastCleanup = Date.now();
+  waitUntil(
+    cleanupStorage()
+      .then((r) => (r.expired || r.orphans) && console.log('[storage] cleaned', r))
+      .catch((err) => console.error('[storage] cleanup failed', err)),
+  );
+}
+
+// Storage used by post media (owner only: the store is shared by all accounts).
+app.get(
+  '/api/storage',
+  asyncRoute(async (req, res) => {
+    const me = await db.getUser(req.userId);
+    if (!me?.isOwner) return res.status(403).json({ error: 'Owner only' });
+    if (!useBlob) return res.json({ bytes: 0, files: 0, limit: 0 });
+    const blobs = await listUploads();
+    res.json({ bytes: blobs.reduce((n, b) => n + b.size, 0), files: blobs.length, limit: 1024 ** 3 });
+  }),
+);
+
+app.post(
+  '/api/storage/cleanup',
+  asyncRoute(async (req, res) => {
+    const me = await db.getUser(req.userId);
+    if (!me?.isOwner) return res.status(403).json({ error: 'Owner only' });
+    res.json(await cleanupStorage({ dry: req.query.dry === '1' }));
+  }),
+);
+
+app.get('/api/cron-info',(req, res) => res.json({ url: `${config.baseUrl}/api/cron?key=${cronKey()}` }));
 
 // =====================================================================
 //  Ideas & analytics

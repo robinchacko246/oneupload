@@ -35,6 +35,7 @@ const TOOLS = [
         type: { type: 'string', enum: ['reel', 'video', 'photo', 'carousel', 'story'], description: 'Optional. Worked out from the media if left out.' },
         youtube_title: { type: 'string', description: 'Optional YouTube title (default: first line of the caption).' },
         youtube_privacy: { type: 'string', enum: ['public', 'unlisted', 'private'] },
+        first_comment: { type: 'string', description: 'Optional comment posted right after the post on Instagram / Facebook (e.g. hashtags).' },
       },
       required: ['channel_ids', 'media_urls'],
       additionalProperties: false,
@@ -153,6 +154,7 @@ async function callTool(api, userId, name, a = {}) {
         type: a.type,
         ytTitle: a.youtube_title,
         privacy: a.youtube_privacy,
+        firstComment: a.first_comment,
       });
       return {
         ...summarize(post),

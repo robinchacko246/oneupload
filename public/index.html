@@ -41,6 +41,9 @@
       <a href="#ideas" data-view="ideas">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>Ideas
       </a>
+      <a href="#bio" data-view="bio">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Link in bio
+      </a>
       <a href="#analytics" data-view="analytics">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Insights
       </a>
@@ -116,6 +119,11 @@
             <textarea name="caption" rows="5" maxlength="2200" placeholder="Caption എഴുതൂ… #kerala #travel" data-en-ph="Write a caption… #kerala #travel"></textarea>
             <div class="counter" id="capCount">0 / 2200</div>
             <p class="muted story-note" id="storyNote" hidden data-en="Stories do not show a caption. It is kept here as your note.">Stories-ൽ caption കാണിക്കില്ല. ഇത് നിങ്ങളുടെ note ആയി സൂക്ഷിക്കും.</p>
+          </div>
+
+          <div class="group" id="firstCommentGroup">
+            <span class="label">First comment <small class="muted" data-en="(optional · Instagram &amp; Facebook · e.g. hashtags)">(optional · Instagram &amp; Facebook · ഉദാ: hashtags)</small></span>
+            <textarea name="firstComment" rows="2" maxlength="2200" placeholder="#kerala #travel #reels"></textarea>
           </div>
 
           <details class="more">
@@ -246,6 +254,44 @@
     </section>
   </main>
 
+  <!-- LINK IN BIO -->
+  <main class="page view" data-view="bio" hidden>
+    <section class="card">
+      <div class="card-title"><h2>Link in bio</h2><button class="btn small" id="bioNew" type="button">＋ New page</button></div>
+      <p class="muted" data-en="One page per client with WhatsApp, call and other links and their latest Instagram posts. Put its link in the Instagram bio.">ഓരോ client-നും ഒരു page: WhatsApp, Call, മറ്റ് links, അവരുടെ പുതിയ Instagram posts. ഈ link Instagram bio-യിൽ ഇടൂ.</p>
+      <div id="bioList" class="bio-list"></div>
+    </section>
+
+    <section class="card" id="bioEditor" hidden>
+      <div class="card-title"><h2 id="bioEditTitle">New page</h2></div>
+      <form id="bioForm" class="bio-form">
+        <label class="group"><span class="label">Page address</span>
+          <div class="bio-slug"><span class="muted" id="bioBase"></span><input class="text" name="slug" required maxlength="40" placeholder="elanglam" /></div>
+        </label>
+        <label class="group"><span class="label">Name</span><input class="text" name="title" required maxlength="80" placeholder="Elan Glam Premium Family Salon" /></label>
+        <label class="group"><span class="label">Bio</span><textarea name="bio" rows="3" maxlength="300" placeholder="Hair · Skin · Bridal · Groom · Kids"></textarea></label>
+        <div class="bio-two">
+          <label class="group"><span class="label">Instagram <small class="muted" data-en="(photo + latest posts)">(photo + പുതിയ posts)</small></span><select class="text" name="channelId"></select></label>
+          <label class="group bio-check"><input type="checkbox" name="showPosts" checked /> <span data-en="Show latest posts">പുതിയ posts കാണിക്കുക</span></label>
+        </div>
+        <div class="bio-two">
+          <label class="group"><span class="label">WhatsApp <small class="muted" data-en="(with country code)">(country code ചേർത്ത്)</small></span><input class="text" name="whatsapp" inputmode="tel" placeholder="916282606676" /></label>
+          <label class="group"><span class="label">Call</span><input class="text" name="phone" inputmode="tel" placeholder="+916282606676" /></label>
+        </div>
+        <label class="group"><span class="label">WhatsApp message <small class="muted">(optional)</small></span><input class="text" name="whatsappText" maxlength="200" placeholder="Hi, I would like to book an appointment" /></label>
+        <div class="group"><span class="label">Links</span>
+          <div id="bioLinks"></div>
+          <button type="button" class="btn small" id="bioAddLink">＋ Add link</button>
+        </div>
+        <label class="group"><span class="label">Colour</span><input type="color" name="accent" value="#c9a46b" /></label>
+        <div class="actions">
+          <button type="button" class="btn" id="bioCancel">Cancel</button>
+          <button type="submit" class="btn-primary" style="width:auto;padding:12px 26px">Save</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
   <!-- ANALYTICS -->
   <main class="page view" data-view="analytics" hidden>
     <section class="card">
@@ -335,6 +381,10 @@
       <div class="group">
         <span class="label">Caption</span>
         <textarea id="editCaption" rows="5" maxlength="2200"></textarea>
+      </div>
+      <div class="group">
+        <span class="label">First comment <small class="muted" data-en="(Instagram &amp; Facebook)">(Instagram &amp; Facebook)</small></span>
+        <textarea id="editFirstComment" rows="2" maxlength="2200"></textarea>
       </div>
       <div class="group">
         <span class="label">YouTube title <small class="muted" data-en="(empty = first line of the caption)">(ഒഴിച്ചിട്ടാൽ caption-ന്റെ ആദ്യ വരി)</small></span>

@@ -1177,3 +1177,17 @@ textarea, input.text, select.text { background: #1a1a1a; }
 .pcard .thumb.tall { aspect-ratio: 9 / 16; width: 110px; }
 .qthumb .qn { position: absolute; top: 4px; right: 4px; font-size: 11px; font-weight: 700; background: rgba(0, 0, 0, 0.65); color: #fff; border-radius: 6px; padding: 0 5px; }
 @media (max-width: 640px) { .qitem { grid-template-columns: 56px auto minmax(0, 1fr); } .qitem .acts { grid-column: 1 / -1; } }
+
+/* ---------- link in bio ---------- */
+.bio-list { display: grid; gap: 10px; margin-top: 14px; }
+.bio-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--line, #2a2a2a); border-radius: 12px; flex-wrap: wrap; }
+.bio-item a { color: inherit; opacity: .8; word-break: break-all; }
+.bio-actions { display: flex; gap: 8px; align-items: center; }
+.bio-form { display: grid; gap: 4px; }
+.bio-form .group { display: block; }
+.bio-slug { display: flex; align-items: center; gap: 6px; }
+.bio-slug .text { flex: 1; }
+.bio-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+.bio-check { display: flex; align-items: center; gap: 8px; padding-bottom: 14px; }
+.bio-link { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 8px; margin-bottom: 8px; }
+@media (max-width: 640px) { .bio-two, .bio-link { grid-template-columns: 1fr; } }

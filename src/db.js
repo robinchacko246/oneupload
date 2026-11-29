@@ -68,6 +68,15 @@ export function ensureSchema() {
         data text NOT NULL,
         created_at timestamptz NOT NULL DEFAULT now()
       )`,
+      // Link in bio pages, public at /b/<slug>.
+      `CREATE TABLE IF NOT EXISTS bio_pages (
+        id text PRIMARY KEY,
+        user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        slug text UNIQUE NOT NULL,
+        data jsonb NOT NULL DEFAULT '{}'::jsonb,
+        views integer NOT NULL DEFAULT 0,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
       // Claude connector (MCP): sha256 of the user's connector key.
       'ALTER TABLE users ADD COLUMN IF NOT EXISTS api_key_hash text',
       'CREATE UNIQUE INDEX IF NOT EXISTS users_api_key ON users (api_key_hash)',
@@ -295,6 +304,23 @@ export async function claimPost(userId, id) {
   return postRow(r);
 }
 
+// Failed posts whose media has been kept for Retry longer than `hours`.
+export async function expiredRetryPosts(hours = 24, limit = 50) {
+  const rows = await q(
+    `SELECT * FROM posts WHERE retry_source IS NOT NULL
+       AND COALESCE((retry_source->>'keptAt')::timestamptz, posted_at, created_at) < now() - make_interval(hours => $1)
+     LIMIT $2`,
+    [hours, limit],
+  );
+  return rows.map(postRow);
+}
+
+// Every media source still in use (waiting posts and failed posts kept for Retry), all users.
+export async function sourcesInUse() {
+  const rows = await q('SELECT media_source, retry_source FROM posts WHERE media_source IS NOT NULL OR retry_source IS NOT NULL');
+  return rows.flatMap((r) => [r.media_source, r.retry_source]).filter(Boolean);
+}
+
 // ---------------- ideas ----------------
 
 export async function listIdeas(userId) {
@@ -327,4 +353,33 @@ export async function getPending(userId, id) {
 
 export async function deletePending(userId, id) {
   await q('DELETE FROM pending_connections WHERE user_id = $1 AND id = $2', [userId, id]);
+}
+
+// ---------------- link in bio pages ----------------
+
+const bioRow = (r) => r && { id: r.id, userId: r.user_id, slug: r.slug, data: r.data || {}, views: r.views, createdAt: iso(r.created_at) };
+
+export async function listBioPages(userId) {
+  return (await q('SELECT * FROM bio_pages WHERE user_id = $1 ORDER BY created_at', [userId])).map(bioRow);
+}
+
+export async function getBioPageBySlug(slug) {
+  const [r] = await q('SELECT * FROM bio_pages WHERE slug = lower($1)', [slug]);
+  return bioRow(r);
+}
+
+// Creates (no id) or updates the user's page. Throws code 23505 if the slug is taken.
+export async function saveBioPage(userId, id, slug, data) {
+  const [r] = id
+    ? await q('UPDATE bio_pages SET slug = lower($3), data = $4 WHERE user_id = $1 AND id = $2 RETURNING *', [userId, id, slug, JSON.stringify(data)])
+    : await q('INSERT INTO bio_pages (id, user_id, slug, data) VALUES ($1, $2, lower($3), $4) RETURNING *', [newId(), userId, slug, JSON.stringify(data)]);
+  return bioRow(r);
+}
+
+export async function deleteBioPage(userId, id) {
+  await q('DELETE FROM bio_pages WHERE user_id = $1 AND id = $2', [userId, id]);
+}
+
+export async function countBioView(id) {
+  await q('UPDATE bio_pages SET views = views + 1 WHERE id = $1', [id]);
 }

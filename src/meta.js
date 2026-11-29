@@ -14,6 +14,9 @@ const SCOPES = [
   // Needed for view counts in Analytics. Not in the current App Review submission,
   // so only asked for when META_INSIGHTS=1 (turn on once it is approved).
   ...(process.env.META_INSIGHTS === '1' ? ['instagram_manage_insights'] : []),
+  // Needed for "First comment". Also not in the current App Review submission: only asked for
+  // when META_COMMENTS=1 (works for app admins/testers now, for everyone once approved).
+  ...(process.env.META_COMMENTS === '1' ? ['instagram_manage_comments', 'pages_manage_engagement'] : []),
 ];
 
 const GRAPH = () => `https://graph.facebook.com/${config.meta.version}`;
@@ -546,4 +549,19 @@ export async function publishFacebookPhotos(page, { items, caption }, onStatus) 
   ids.forEach((id, i) => (params[`attached_media[${i}]`] = JSON.stringify({ media_fbid: id })));
   const post = await graphPost(`/${page.id}/feed`, params);
   return { id: post.id, url: `https://www.facebook.com/${post.id}`, pageId: page.id };
+}
+
+// ---------------- first comment ----------------
+
+// Adds a comment under a post that was just published (Instagram media id or Facebook post/video id).
+export async function addFirstComment(page, platform, postId, message) {
+  if (!page || !postId || !message) return null;
+  try {
+    return await graphPost(`/${postId}/comments`, { message, access_token: page.accessToken });
+  } catch (err) {
+    if (/permission|\(#10\)|\(#200\)|\(#3\)/i.test(err.message)) {
+      throw new Error(`${platform === 'instagram' ? 'Instagram' : 'Facebook'} did not allow the comment. Reconnect the channel after comment permission is turned on.`);
+    }
+    throw err;
+  }
 }

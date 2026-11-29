@@ -318,6 +318,7 @@ function setPhotoUi(on) {
         : tr('YouTube photo posts സ്വീകരിക്കില്ല', 'YouTube does not accept photo posts');
   });
   $('#storyNote').hidden = !story;
+  $('#firstCommentGroup').hidden = story;
   updatePickedCount?.();
 }
 $$('input[name=type]').forEach((r) => r.addEventListener('change', () => setPhotoUi(photoMode())));
@@ -1202,6 +1203,7 @@ function openEditor(job) {
     : `<div class="picker-empty">${tr('Channels ഇല്ല', 'No channels')}</div>`;
   $('#editCaption').value = job.caption || '';
   $('#editYtTitle').value = job.settings?.ytTitle || '';
+  $('#editFirstComment').value = job.settings?.firstComment || '';
   const mode = job.status === 'scheduled' ? 'schedule' : 'draft';
   document.querySelector(`input[name=editMode][value=${mode}]`).checked = true;
   const at = job.scheduledAt ? new Date(job.scheduledAt) : quickTimes()[0][1];
@@ -1224,6 +1226,7 @@ $('#editForm').addEventListener('submit', async (e) => {
     channels: picked.join(','),
     caption: $('#editCaption').value,
     ytTitle: $('#editYtTitle').value,
+    firstComment: $('#editFirstComment').value,
     mode,
   };
   if (mode === 'schedule') {
@@ -1335,6 +1338,109 @@ $('#calToday').addEventListener('click', () => {
 
 // ---------- ideas ----------
 let ideas = [];
+// ---------- link in bio pages ----------
+let bioPages = [];
+let bioEditing = null;
+async function loadBio() {
+  try {
+    bioPages = await apiFetch('/api/bio').then((r) => r.json());
+  } catch {
+    return;
+  }
+  renderBioList();
+}
+function renderBioList() {
+  $('#bioList').innerHTML = bioPages.length
+    ? bioPages
+        .map(
+          (p) => `<div class="bio-item">
+            <div><b>${esc(p.title)}</b><br><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url.replace(/^https?:\/\//, ''))}</a>
+              <small class="muted"> · ${p.views} ${tr('views', 'views')}</small></div>
+            <div class="bio-actions">
+              <button class="btn small" data-bio-copy="${esc(p.id)}">${tr('Link copy', 'Copy link')}</button>
+              <button class="btn small" data-bio-edit="${esc(p.id)}">${tr('Edit', 'Edit')}</button>
+              <button class="icon-btn del" data-bio-del="${esc(p.id)}" title="Delete">${UI_ICONS.trash}</button>
+            </div>
+          </div>`,
+        )
+        .join('')
+    : `<div class="empty"><span class="big">🔗</span>${tr('ഇതുവരെ pages ഇല്ല. "New page" അമർത്തൂ.', 'No pages yet. Press "New page".')}</div>`;
+}
+function bioLinkRow(l = {}) {
+  const row = document.createElement('div');
+  row.className = 'bio-link';
+  row.innerHTML = `<input class="text" data-k="label" maxlength="60" placeholder="${esc(tr('ഉദാ: Bridal packages', 'e.g. Bridal packages'))}" value="${esc(l.label || '')}" />
+    <input class="text" data-k="url" placeholder="https://…" value="${esc(l.url || '')}" />
+    <button type="button" class="icon-btn del" title="Remove">${UI_ICONS.trash}</button>`;
+  row.querySelector('button').addEventListener('click', () => row.remove());
+  $('#bioLinks').append(row);
+}
+function openBioEditor(page) {
+  bioEditing = page || null;
+  const f = $('#bioForm');
+  f.reset();
+  $('#bioBase').textContent = `${location.host}/b/`;
+  $('#bioEditTitle').textContent = page ? tr('Page edit', 'Edit page') : tr('പുതിയ page', 'New page');
+  const ig = channels.filter((c) => c.platform === 'instagram');
+  f.channelId.innerHTML = `<option value="">${tr('ഒന്നുമില്ല', 'None')}</option>` + ig.map((c) => `<option value="${esc(c.id)}">${esc(channelLabel(c))}</option>`).join('');
+  const d = page || {};
+  f.slug.value = d.slug || '';
+  f.title.value = d.title || '';
+  f.bio.value = d.bio || '';
+  f.channelId.value = d.channelId || (page ? '' : ig[0]?.id || '');
+  f.showPosts.checked = d.showPosts !== false;
+  f.whatsapp.value = d.whatsapp || '';
+  f.whatsappText.value = d.whatsappText || '';
+  f.phone.value = d.phone || '';
+  f.accent.value = d.accent || '#c9a46b';
+  $('#bioLinks').innerHTML = '';
+  (d.links?.length ? d.links : [{}]).forEach(bioLinkRow);
+  $('#bioEditor').hidden = false;
+  $('#bioEditor').scrollIntoView({ behavior: 'smooth' });
+}
+$('#bioNew').addEventListener('click', () => openBioEditor(null));
+$('#bioAddLink').addEventListener('click', () => bioLinkRow());
+$('#bioCancel').addEventListener('click', () => ($('#bioEditor').hidden = true));
+$('#bioForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    id: bioEditing?.id,
+    slug: f.slug.value.trim().toLowerCase(),
+    title: f.title.value,
+    bio: f.bio.value,
+    channelId: f.channelId.value,
+    showPosts: f.showPosts.checked,
+    whatsapp: f.whatsapp.value,
+    whatsappText: f.whatsappText.value,
+    phone: f.phone.value,
+    accent: f.accent.value,
+    links: $$('#bioLinks .bio-link').map((r) => ({ label: r.querySelector('[data-k=label]').value, url: r.querySelector('[data-k=url]').value })),
+  };
+  const res = await apiFetch('/api/bio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(json.error || 'Could not save', true);
+  $('#bioEditor').hidden = true;
+  toast(tr('Save ചെയ്തു', 'Saved'));
+  loadBio();
+});
+$('#bioList').addEventListener('click', async (e) => {
+  const copy = e.target.closest('[data-bio-copy]');
+  const edit = e.target.closest('[data-bio-edit]');
+  const del = e.target.closest('[data-bio-del]');
+  if (copy) {
+    const p = bioPages.find((x) => x.id === copy.dataset.bioCopy);
+    await navigator.clipboard.writeText(p.url).catch(() => {});
+    toast(tr('Link copy ചെയ്തു', 'Link copied'));
+  } else if (edit) {
+    openBioEditor(bioPages.find((x) => x.id === edit.dataset.bioEdit));
+  } else if (del) {
+    if (!confirm(tr('ഈ page delete ചെയ്യട്ടേ? Link ഇനി work ചെയ്യില്ല.', 'Delete this page? Its link will stop working.'))) return;
+    await apiFetch(`/api/bio/${encodeURIComponent(del.dataset.bioDel)}/delete`, { method: 'POST' });
+    loadBio();
+  }
+});
+
 async function loadIdeas() {
   try {
     ideas = await apiFetch('/api/ideas').then((r) => r.json());
@@ -1698,7 +1804,7 @@ function preselectChannel(id) {
 }
 
 // ---------- navigation ----------
-const VIEW_NAMES = ['create', 'queue', 'calendar', 'posted', 'ideas', 'analytics', 'channels', 'channel'];
+const VIEW_NAMES = ['create', 'queue', 'calendar', 'posted', 'ideas', 'analytics', 'channels', 'channel', 'bio'];
 function showView(hash) {
   let name = hash;
   let arg = null;
@@ -1732,6 +1838,7 @@ function showView(hash) {
     renderCalendar();
   } else if (name !== 'channel') calFilter = null;
   if (name === 'ideas') loadIdeas();
+  if (name === 'bio') loadBio();
   if (name === 'analytics') loadAnalytics();
   if (name === 'queue') loadCronInfo();
   window.scrollTo({ top: 0, behavior: 'smooth' });
