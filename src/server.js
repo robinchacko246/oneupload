@@ -2179,7 +2179,7 @@ async function planOf(userId) {
     free,
     plan: plan?.id || null,
     pendingPlan: pending?.id || null,
-    status: plan ? 'active' : inTrial ? 'trial' : b.status && b.status !== 'active' ? b.status : free ? 'free' : 'none',
+    status: plan ? 'active' : user?.isOwner ? 'free' : inTrial ? 'trial' : b.status && b.status !== 'active' ? b.status : free ? 'free' : 'none',
     trialEnds: trialEnds.toISOString(),
     included,
     extraChannels: extra,
