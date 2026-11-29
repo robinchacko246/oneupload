@@ -1371,7 +1371,7 @@ app.get(
     if (!page) return res.status(404).type('html').send('<!doctype html><p style="font-family:sans-serif;padding:40px">Page not found</p>');
     const extra = await bioPosts(page);
     db.countBioView(page.id).catch(() => {});
-    res.set('Cache-Control', 'public, max-age=60');
+    res.set('Cache-Control', 'no-store');
     res.type('html').send(renderBioPage(page, extra));
   }),
 );
