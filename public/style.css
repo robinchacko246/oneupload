@@ -1226,3 +1226,8 @@ textarea, input.text, select.text { background: #1a1a1a; }
 .design-prev canvas { width: 260px; height: auto; border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
 .design-prev > div:last-child canvas { width: 200px; }
 @media (max-width: 820px) { .design-grid { grid-template-columns: 1fr; } .design-prev canvas { width: 46vw; } .design-prev > div:last-child canvas { width: 34vw; } }
+
+.tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; margin: 4px 0 16px; }
+.tpl { display: grid; gap: 4px; justify-items: center; padding: 6px; border-radius: 12px; border: 2px solid transparent; background: var(--panel-2, #1b1b1b); color: inherit; cursor: pointer; font-size: 12px; }
+.tpl canvas { width: 100%; height: auto; border-radius: 6px; display: block; }
+.tpl.on { border-color: var(--accent, #8b5cf6); }

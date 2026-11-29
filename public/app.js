@@ -1895,32 +1895,55 @@ $('#aiCaption').addEventListener('click', async () => {
 // =====================================================================
 //  Design a post / story from the brand kit (drawn in the browser)
 // =====================================================================
+// Templates: each draws one 1080-wide canvas (1350 tall = post, 1920 = story) from the inputs.
+const TEMPLATES = [
+  { id: 'hero', ml: 'Photo + text', en: 'Photo + text' },
+  { id: 'full', ml: 'Full photo', en: 'Full photo' },
+  { id: 'frame', ml: 'Frame', en: 'Frame' },
+  { id: 'arch', ml: 'Arch', en: 'Arch' },
+  { id: 'circle', ml: 'Circle', en: 'Circle' },
+  { id: 'polaroid', ml: 'Polaroid', en: 'Polaroid' },
+  { id: 'split', ml: 'Split', en: 'Split' },
+  { id: 'band', ml: 'Colour band', en: 'Colour band' },
+  { id: 'duo', ml: '2 photos', en: '2 photos' },
+  { id: 'offer', ml: 'Offer badge', en: 'Offer badge' },
+  { id: 'quote', ml: 'Quote / review', en: 'Quote / review' },
+  { id: 'tip', ml: 'Tip card', en: 'Tip card' },
+  { id: 'text', ml: 'Text only', en: 'Text only' },
+];
+let dTemplate = 'hero';
 let dPhotoBitmap = null;
-function openDesigner() {
-  const sel = $('#dClient');
-  sel.innerHTML = `<option value="">${tr('Client ഇല്ല (default style)', 'No client (default style)')}</option>` + workspaces.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
-  sel.value = composerWs()?.id || '';
-  const img = picked.find(isImage);
-  dPhotoBitmap = null;
-  $('#dPhotoNote').textContent = img ? tr(`Composer-ലെ photo ഉപയോഗിക്കുന്നു: ${img.name}`, `Using the composer photo: ${img.name}`) : '';
-  (img ? createImageBitmap(img) : Promise.resolve(null)).then((b) => {
-    dPhotoBitmap = b;
-    if (!b) $('#dLayout').value = 'text';
-    drawDesigns();
+let dPhoto2Bitmap = null;
+const SERIF = 'Georgia, "Times New Roman", serif';
+const SANS = '"Segoe UI", Roboto, Arial, sans-serif';
+
+function hexLum(hex) {
+  const n = parseInt(String(hex).slice(1), 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
   });
-  $('#designer').hidden = false;
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 }
-$('#designOpen').addEventListener('click', openDesigner);
-$('#dCancel').addEventListener('click', () => ($('#designer').hidden = true));
-$('#dPhoto').addEventListener('change', async (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
-  dPhotoBitmap = await createImageBitmap(f);
-  $('#dPhotoNote').textContent = f.name;
-  if ($('#dLayout').value === 'text') $('#dLayout').value = 'hero';
-  drawDesigns();
-});
-['dClient', 'dLayout', 'dKicker', 'dHead', 'dAccent', 'dSub', 'dCta'].forEach((id) => $('#' + id).addEventListener('input', () => drawDesigns()));
+const withAlpha = (hex, a) => {
+  const n = parseInt(String(hex).slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+};
+// Colours for the chosen style.
+function palette(b, style) {
+  const bg = b.bg || '#141110';
+  const accent = b.accent || '#c9a46b';
+  const text = b.text || '#f6efe5';
+  if (style === 'light') {
+    const dark = hexLum(accent) > 0.45 ? '#1c1a18' : accent;
+    return { bg: '#f7f3ee', ink: '#1c1a18', accent: hexLum(accent) > 0.45 ? '#8a6a3a' : accent, soft: '#ffffff', onAccent: '#ffffff', dark };
+  }
+  if (style === 'bold') {
+    const ink = hexLum(accent) > 0.4 ? '#161311' : '#ffffff';
+    return { bg: accent, ink, accent: ink === '#ffffff' ? (hexLum(bg) > 0.4 ? bg : '#ffffff') : bg, soft: withAlpha(ink, 0.12), onAccent: accent };
+  }
+  return { bg, ink: text, accent, soft: withAlpha(text, 0.08), onAccent: hexLum(accent) > 0.4 ? '#161311' : '#ffffff' };
+}
 
 function wrapLines(ctx, text, maxW) {
   const words = String(text || '').split(/\s+/).filter(Boolean);
@@ -1943,155 +1966,494 @@ function coverDraw(ctx, img, x, y, w, h, focusY = 0.3) {
   const sh = h / s;
   ctx.drawImage(img, (img.width - sw) / 2, Math.max(0, Math.min(img.height - sh, (img.height - sh) * focusY)), sw, sh, x, y, w, h);
 }
-function spacedText(ctx, text, cx, y, spacing) {
+function spacedText(ctx, text, x, y, spacing, align = 'center') {
   const chars = [...text];
   const total = chars.reduce((n, c) => n + ctx.measureText(c).width, 0) + spacing * (chars.length - 1);
-  let x = cx - total / 2;
+  let cx = align === 'center' ? x - total / 2 : align === 'right' ? x - total : x;
+  const keep = ctx.textAlign;
   ctx.textAlign = 'left';
   for (const c of chars) {
-    ctx.fillText(c, x, y);
-    x += ctx.measureText(c).width + spacing;
+    ctx.fillText(c, cx, y);
+    cx += ctx.measureText(c).width + spacing;
   }
-  ctx.textAlign = 'center';
+  ctx.textAlign = keep;
+  return total;
+}
+function photoIn(ctx, img, x, y, w, h, clip) {
+  ctx.save();
+  ctx.beginPath();
+  clip(ctx);
+  ctx.clip();
+  if (img) coverDraw(ctx, img, x, y, w, h);
+  else {
+    ctx.fillStyle = 'rgba(128,128,128,0.25)';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = 'rgba(128,128,128,0.8)';
+    ctx.font = `600 40px ${SANS}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Photo', x + w / 2, y + h / 2 - 20);
+  }
+  ctx.restore();
+}
+function shadow(ctx, on) {
+  ctx.shadowColor = on ? 'rgba(0,0,0,0.35)' : 'transparent';
+  ctx.shadowBlur = on ? 40 : 0;
+  ctx.shadowOffsetY = on ? 16 : 0;
 }
 
-async function drawDesign(canvas) {
-  const W = canvas.width;
-  const H = canvas.height;
-  const story = H > 1500;
-  const ctx = canvas.getContext('2d');
-  const w = workspaces.find((x) => x.id === $('#dClient').value);
-  const b = w?.brand || {};
-  const bg = b.bg || '#141110';
-  const accent = b.accent || '#c9a46b';
-  const ink = b.text || '#f6efe5';
-  const muted = 'rgba(255,255,255,0.62)';
-  const layout = dPhotoBitmap ? $('#dLayout').value : 'text';
-  const SERIF = 'Georgia, "Times New Roman", serif';
-  const SANS = '"Segoe UI", Roboto, Arial, sans-serif';
-  ctx.textAlign = 'center';
+// Text block: kicker, headline, italic accent line, detail. Returns the y after it.
+function textBlock(ctx, d, x, y, { align = 'center', maxW = 940, scale = 1, colors }) {
+  const story = d.story;
+  ctx.textAlign = align;
   ctx.textBaseline = 'top';
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
-
-  let textTop;
-  if (layout === 'hero') {
-    const ph = story ? 1320 : 900;
-    coverDraw(ctx, dPhotoBitmap, 0, 0, W, ph);
-    let g = ctx.createLinearGradient(0, ph - 380, 0, ph);
-    g.addColorStop(0, bg + '00');
-    g.addColorStop(1, bg);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, ph - 380, W, 380);
-    g = ctx.createLinearGradient(0, 0, 0, 230);
-    g.addColorStop(0, bg + 'cc');
-    g.addColorStop(1, bg + '00');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, 230);
-    textTop = ph - (story ? 150 : 130);
-  } else if (layout === 'frame') {
-    const top = story ? 300 : 210;
-    const fh = story ? 840 : 620;
-    const fw = story ? 820 : 760;
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect((W - fw) / 2, top, fw, fh, 36);
-    ctx.clip();
-    coverDraw(ctx, dPhotoBitmap, (W - fw) / 2, top, fw, fh);
-    ctx.restore();
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect((W - fw) / 2 - 14, top - 14, fw + 28, fh + 28, 44);
-    ctx.stroke();
-    textTop = top + fh + (story ? 70 : 50);
-  } else {
-    textTop = story ? 620 : 380;
+  if (d.kicker) {
+    ctx.fillStyle = colors.accent;
+    ctx.font = `700 ${Math.round((story ? 27 : 24) * scale)}px ${SANS}`;
+    spacedText(ctx, d.kicker.toUpperCase(), x, y, 6 * scale, align);
+    y += (story ? 62 : 52) * scale;
   }
-
-  // Logo or name at the top.
-  const logo = await wsLogo(w);
-  if (logo) {
-    const lw = story ? 230 : 190;
-    const lh = (lw * logo.img.height) / logo.img.width;
-    ctx.drawImage(logo.img, (W - lw) / 2, story ? 70 : 46, lw, Math.min(lh, 120));
-  } else if (w) {
-    ctx.fillStyle = ink;
-    ctx.font = `600 ${story ? 44 : 38}px ${SANS}`;
-    spacedText(ctx, w.name.toUpperCase(), W / 2, story ? 80 : 56, 8);
-  }
-
-  let y = textTop;
-  const kicker = $('#dKicker').value.trim();
-  if (kicker) {
-    ctx.fillStyle = accent;
-    ctx.font = `700 ${story ? 27 : 24}px ${SANS}`;
-    spacedText(ctx, kicker.toUpperCase(), W / 2, y, 6);
-    y += story ? 62 : 52;
-  }
-  const hs = story ? 84 : 70;
+  const hs = Math.round((story ? 84 : 70) * scale);
   ctx.font = `${hs}px ${SERIF}`;
-  ctx.fillStyle = ink;
-  for (const ln of wrapLines(ctx, $('#dHead').value, 940)) {
-    ctx.fillText(ln, W / 2, y);
+  ctx.fillStyle = colors.ink;
+  for (const ln of wrapLines(ctx, d.head, maxW)) {
+    ctx.fillText(ln, x, y);
     y += hs * 1.15;
   }
   ctx.font = `italic ${hs}px ${SERIF}`;
-  ctx.fillStyle = accent;
-  for (const ln of wrapLines(ctx, $('#dAccent').value, 940)) {
-    ctx.fillText(ln, W / 2, y);
+  ctx.fillStyle = colors.accent;
+  for (const ln of wrapLines(ctx, d.accentLine, maxW)) {
+    ctx.fillText(ln, x, y);
     y += hs * 1.15;
   }
-  const sub = $('#dSub').value.trim();
-  if (sub) {
-    y += 16;
-    ctx.font = `${story ? 34 : 30}px ${SANS}`;
-    ctx.fillStyle = muted;
-    for (const ln of wrapLines(ctx, sub, 900)) {
-      ctx.fillText(ln, W / 2, y);
-      y += story ? 46 : 40;
+  if (d.sub) {
+    y += 16 * scale;
+    ctx.font = `${Math.round((story ? 34 : 30) * scale)}px ${SANS}`;
+    ctx.fillStyle = withAlpha(colors.ink.startsWith('#') ? colors.ink : '#ffffff', 0.68);
+    for (const ln of wrapLines(ctx, d.sub, maxW)) {
+      ctx.fillText(ln, x, y);
+      y += (story ? 46 : 40) * scale;
     }
   }
+  return y;
+}
 
-  // Footer: button + contact.
-  const cta = $('#dCta').value.trim();
-  const contact = [b.phone, b.website].filter(Boolean).join('  ·  ');
-  if (story) {
-    if (cta) {
-      ctx.font = `700 40px ${SANS}`;
-      const tw = ctx.measureText(cta).width + 120;
-      ctx.fillStyle = accent;
+// Average brightness of a logo's visible pixels (0 = black, 1 = white), cached per image.
+const logoLums = new WeakMap();
+function logoLum(img) {
+  if (logoLums.has(img)) return logoLums.get(img);
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = Math.max(1, Math.round((64 * img.height) / img.width));
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, 0, c.width, c.height);
+  let sum = 0;
+  let n = 0;
+  try {
+    const px = x.getImageData(0, 0, c.width, c.height).data;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 128) continue;
+      sum += (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255;
+      n++;
+    }
+  } catch {
+    /* unreadable image: treat as mid-grey */
+  }
+  const v = n ? sum / n : 0.5;
+  logoLums.set(img, v);
+  return v;
+}
+
+// Logo (or the client name) at the top.
+function drawTop(ctx, d, colors, { x = 540, y, align = 'center', size = 1 } = {}) {
+  const top = y ?? (d.story ? 70 : 46);
+  if (d.logo) {
+    const lw = (d.story ? 230 : 190) * size;
+    const lh = Math.min((lw * d.logo.img.height) / d.logo.img.width, 120 * size);
+    const lx = align === 'center' ? x - lw / 2 : align === 'right' ? x - lw : x;
+    // A light logo on a light background (or dark on dark) gets a contrasting pill behind it.
+    const bgLum = hexLum(colors.bg);
+    if (Math.abs(logoLum(d.logo.img) - bgLum) < 0.3) {
+      ctx.fillStyle = bgLum > 0.5 ? 'rgba(28,26,24,0.92)' : 'rgba(255,255,255,0.92)';
       ctx.beginPath();
-      ctx.roundRect((W - tw) / 2, H - 300, tw, 100, 50);
+      ctx.roundRect(lx - 28, top - 16, lw + 56, lh + 32, (lh + 32) / 2);
       ctx.fill();
-      ctx.fillStyle = bg;
+    }
+    ctx.drawImage(d.logo.img, lx, top, lw, lh);
+  } else if (d.wsName) {
+    ctx.fillStyle = colors.ink;
+    ctx.font = `600 ${Math.round((d.story ? 40 : 34) * size)}px ${SANS}`;
+    spacedText(ctx, d.wsName.toUpperCase(), x, top + 10, 8, align);
+  }
+}
+
+// Button + contact line at the bottom (between x0 and x1).
+function drawFooter(ctx, d, colors, { x0 = 0, x1 = 1080, line = true } = {}) {
+  const H = d.H;
+  const cx = (x0 + x1) / 2;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  if (d.story) {
+    if (d.cta) {
+      ctx.font = `700 40px ${SANS}`;
+      const tw = ctx.measureText(d.cta).width + 120;
+      ctx.fillStyle = colors.accent;
+      ctx.beginPath();
+      ctx.roundRect(cx - tw / 2, H - 300, tw, 100, 50);
+      ctx.fill();
+      ctx.fillStyle = colors.onAccent || colors.bg;
       ctx.textBaseline = 'middle';
-      ctx.fillText(cta, W / 2, H - 250);
+      ctx.fillText(d.cta, cx, H - 250);
       ctx.textBaseline = 'top';
     }
-    if (contact) {
+    if (d.contact) {
       ctx.font = `30px ${SANS}`;
-      ctx.fillStyle = muted;
-      ctx.fillText(contact, W / 2, H - 160);
+      ctx.fillStyle = withAlpha(colors.ink, 0.65);
+      ctx.fillText(d.contact, cx, H - 160);
     }
   } else {
-    ctx.strokeStyle = 'rgba(255,255,255,0.15)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(120, H - 120);
-    ctx.lineTo(W - 120, H - 120);
-    ctx.stroke();
-    if (cta) {
-      ctx.font = `700 30px ${SANS}`;
-      ctx.fillStyle = accent;
-      ctx.fillText(cta, W / 2, H - 96);
+    if (line) {
+      ctx.strokeStyle = withAlpha(colors.ink, 0.15);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x0 + 120, H - 120);
+      ctx.lineTo(x1 - 120, H - 120);
+      ctx.stroke();
     }
-    if (contact) {
+    if (d.cta) {
+      ctx.font = `700 30px ${SANS}`;
+      ctx.fillStyle = colors.accent;
+      ctx.fillText(d.cta, cx, H - 96);
+    }
+    if (d.contact) {
       ctx.font = `25px ${SANS}`;
-      ctx.fillStyle = muted;
-      ctx.fillText(contact, W / 2, H - 54);
+      ctx.fillStyle = withAlpha(colors.ink, 0.65);
+      ctx.fillText(d.contact, cx, H - 54);
     }
   }
+}
+
+const DRAW = {
+  hero(ctx, d, c) {
+    const ph = d.story ? 1320 : 900;
+    photoIn(ctx, d.photo, 0, 0, 1080, ph, (x) => x.rect(0, 0, 1080, ph));
+    let g = ctx.createLinearGradient(0, ph - 380, 0, ph);
+    g.addColorStop(0, withAlpha(c.bg, 0));
+    g.addColorStop(1, c.bg);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, ph - 380, 1080, 380);
+    g = ctx.createLinearGradient(0, 0, 0, 230);
+    g.addColorStop(0, withAlpha(c.bg, 0.8));
+    g.addColorStop(1, withAlpha(c.bg, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 1080, 230);
+    drawTop(ctx, d, c);
+    textBlock(ctx, d, 540, ph - (d.story ? 150 : 130), { colors: c });
+    drawFooter(ctx, d, c);
+  },
+  full(ctx, d, c) {
+    photoIn(ctx, d.photo, 0, 0, 1080, d.H, (x) => x.rect(0, 0, 1080, d.H));
+    const g = ctx.createLinearGradient(0, d.H * 0.35, 0, d.H);
+    g.addColorStop(0, withAlpha(c.bg, 0));
+    g.addColorStop(0.55, withAlpha(c.bg, 0.75));
+    g.addColorStop(1, withAlpha(c.bg, 0.96));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 1080, d.H);
+    const t = ctx.createLinearGradient(0, 0, 0, 220);
+    t.addColorStop(0, withAlpha(c.bg, 0.6));
+    t.addColorStop(1, withAlpha(c.bg, 0));
+    ctx.fillStyle = t;
+    ctx.fillRect(0, 0, 1080, 220);
+    drawTop(ctx, d, c, { x: 80, align: 'left' });
+    textBlock(ctx, d, 80, d.H - (d.story ? 820 : 560), { align: 'left', maxW: 900, colors: c });
+    drawFooter(ctx, d, c, { line: false });
+  },
+  frame(ctx, d, c) {
+    const top = d.story ? 300 : 210;
+    const fh = d.story ? 840 : 620;
+    const fw = d.story ? 820 : 760;
+    const x = (1080 - fw) / 2;
+    photoIn(ctx, d.photo, x, top, fw, fh, (p) => p.roundRect(x, top, fw, fh, 36));
+    ctx.strokeStyle = c.accent;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(x - 14, top - 14, fw + 28, fh + 28, 44);
+    ctx.stroke();
+    drawTop(ctx, d, c);
+    textBlock(ctx, d, 540, top + fh + (d.story ? 70 : 50), { colors: c, scale: 0.92 });
+    drawFooter(ctx, d, c);
+  },
+  arch(ctx, d, c) {
+    const w = d.story ? 760 : 620;
+    const h = d.story ? 900 : 640;
+    const x = (1080 - w) / 2;
+    const y = d.story ? 260 : 170;
+    const arch = (p, o = 0) => {
+      p.moveTo(x - o, y + h + o);
+      p.lineTo(x - o, y + w / 2);
+      p.arc(540, y + w / 2, w / 2 + o, Math.PI, 0);
+      p.lineTo(x + w + o, y + h + o);
+      p.closePath();
+    };
+    photoIn(ctx, d.photo, x, y, w, h, (p) => arch(p));
+    ctx.strokeStyle = c.accent;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    arch(ctx, 16);
+    ctx.stroke();
+    drawTop(ctx, d, c, { size: 0.85 });
+    textBlock(ctx, d, 540, y + h + (d.story ? 70 : 46), { colors: c, scale: 0.9 });
+    drawFooter(ctx, d, c);
+  },
+  circle(ctx, d, c) {
+    const r = d.story ? 330 : 260;
+    const cy = (d.story ? 300 : 190) + r;
+    photoIn(ctx, d.photo, 540 - r, cy - r, r * 2, r * 2, (p) => p.arc(540, cy, r, 0, Math.PI * 2));
+    ctx.strokeStyle = c.accent;
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(540, cy, r + 18, 0, Math.PI * 2);
+    ctx.stroke();
+    drawTop(ctx, d, c, { size: 0.85 });
+    textBlock(ctx, d, 540, cy + r + (d.story ? 90 : 60), { colors: c, scale: 0.92 });
+    drawFooter(ctx, d, c);
+  },
+  polaroid(ctx, d, c) {
+    const w = d.story ? 760 : 640;
+    const ph = w * 1.0;
+    const h = ph + 150;
+    const top = d.story ? 270 : 150;
+    ctx.save();
+    ctx.translate(540, top + h / 2);
+    ctx.rotate(-0.045);
+    shadow(ctx, true);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-w / 2 - 30, -h / 2, w + 60, h);
+    shadow(ctx, false);
+    photoIn(ctx, d.photo, -w / 2, -h / 2 + 30, w, ph, (p) => p.rect(-w / 2, -h / 2 + 30, w, ph));
+    if (d.kicker) {
+      ctx.fillStyle = '#2a2622';
+      ctx.font = `italic 44px ${SERIF}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(d.kicker, 0, h / 2 - 60);
+    }
+    ctx.restore();
+    drawTop(ctx, d, c, { y: d.story ? 80 : 40, size: 0.75 });
+    textBlock(ctx, { ...d, kicker: '' }, 540, top + h + (d.story ? 90 : 50), { colors: c, scale: 0.9 });
+    drawFooter(ctx, d, c);
+  },
+  split(ctx, d, c) {
+    if (d.story) {
+      const ph = 1000;
+      photoIn(ctx, d.photo, 0, 0, 1080, ph, (p) => p.rect(0, 0, 1080, ph));
+      ctx.fillStyle = c.accent;
+      ctx.fillRect(0, ph, 1080, 10);
+      drawTop(ctx, d, c, { y: ph + 60, size: 0.8 });
+      textBlock(ctx, d, 540, ph + 220, { colors: c });
+      drawFooter(ctx, d, c);
+      return;
+    }
+    photoIn(ctx, d.photo, 0, 0, 540, d.H, (p) => p.rect(0, 0, 540, d.H));
+    ctx.fillStyle = c.accent;
+    ctx.fillRect(540, 0, 8, d.H);
+    drawTop(ctx, d, c, { x: 610, y: 70, align: 'left', size: 0.8 });
+    textBlock(ctx, d, 610, 330, { align: 'left', maxW: 410, scale: 0.82, colors: c });
+    drawFooter(ctx, d, c, { x0: 548, x1: 1080, line: false });
+  },
+  band(ctx, d, c) {
+    const bandH = d.story ? 760 : 520;
+    ctx.fillStyle = c.accent;
+    ctx.fillRect(0, 0, 1080, bandH);
+    const onBand = { ...c, ink: c.onAccent, accent: c.onAccent };
+    drawTop(ctx, d, onBand);
+    textBlock(ctx, { ...d, sub: '' }, 540, d.story ? 260 : 170, { colors: onBand, scale: d.story ? 1 : 0.92 });
+    const pw = d.story ? 880 : 860;
+    const ph = d.story ? 700 : 520;
+    const py = bandH - (d.story ? 120 : 100);
+    shadow(ctx, true);
+    ctx.fillStyle = c.bg;
+    ctx.beginPath();
+    ctx.roundRect((1080 - pw) / 2, py, pw, ph, 32);
+    ctx.fill();
+    shadow(ctx, false);
+    photoIn(ctx, d.photo, (1080 - pw) / 2, py, pw, ph, (p) => p.roundRect((1080 - pw) / 2, py, pw, ph, 32));
+    if (d.sub) {
+      ctx.font = `${d.story ? 34 : 30}px ${SANS}`;
+      ctx.fillStyle = withAlpha(c.ink, 0.7);
+      ctx.textAlign = 'center';
+      ctx.fillText(d.sub, 540, py + ph + (d.story ? 50 : 24), 960);
+    }
+    drawFooter(ctx, d, c, { line: false });
+  },
+  duo(ctx, d, c) {
+    const top = d.story ? 300 : 190;
+    const h = d.story ? 860 : 620;
+    const w = 450;
+    photoIn(ctx, d.photo, 70, top, w, h, (p) => p.roundRect(70, top, w, h, 28));
+    photoIn(ctx, d.photo2 || null, 560, top, w, h, (p) => p.roundRect(560, top, w, h, 28));
+    drawTop(ctx, d, c, { size: 0.85 });
+    textBlock(ctx, d, 540, top + h + (d.story ? 70 : 44), { colors: c, scale: 0.88 });
+    drawFooter(ctx, d, c);
+  },
+  offer(ctx, d, c) {
+    const top = d.story ? 280 : 170;
+    const h = d.story ? 820 : 560;
+    photoIn(ctx, d.photo, 90, top, 900, h, (p) => p.roundRect(90, top, 900, h, 32));
+    const r = d.story ? 170 : 140;
+    const cx = 900;
+    const cy = top + h - 30;
+    ctx.fillStyle = c.accent;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = c.bg;
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    const badge = d.badge || '% OFF';
+    ctx.fillStyle = c.onAccent;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const parts = badge.split(/\s+/);
+    const big = parts.length > 1 ? parts.slice(0, -1).join(' ') : badge;
+    const small = parts.length > 1 ? parts.at(-1) : '';
+    let fs = d.story ? 110 : 92;
+    ctx.font = `800 ${fs}px ${SANS}`;
+    while (ctx.measureText(big).width > r * 1.6 && fs > 30) ctx.font = `800 ${(fs -= 6)}px ${SANS}`;
+    ctx.fillText(big, cx, cy - (small ? 22 : 0));
+    if (small) {
+      ctx.font = `700 ${d.story ? 40 : 34}px ${SANS}`;
+      ctx.fillText(small.toUpperCase(), cx, cy + (d.story ? 62 : 52));
+    }
+    drawTop(ctx, d, c, { size: 0.85 });
+    textBlock(ctx, d, 90, top + h + (d.story ? 90 : 60), { align: 'left', maxW: 640, colors: c, scale: 0.88 });
+    drawFooter(ctx, d, c);
+  },
+  quote(ctx, d, c) {
+    drawTop(ctx, d, c, { size: 0.85 });
+    ctx.fillStyle = c.accent;
+    ctx.font = `${d.story ? 360 : 300}px ${SERIF}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('“', 540, d.story ? 260 : 150);
+    let y = d.story ? 640 : 430;
+    const hs = d.story ? 70 : 58;
+    ctx.font = `italic ${hs}px ${SERIF}`;
+    ctx.fillStyle = c.ink;
+    for (const ln of wrapLines(ctx, [d.head, d.accentLine].filter(Boolean).join(' '), 900)) {
+      ctx.fillText(ln, 540, y);
+      y += hs * 1.25;
+    }
+    y += 30;
+    if (d.photo) {
+      const r = d.story ? 70 : 56;
+      photoIn(ctx, d.photo, 540 - r, y, r * 2, r * 2, (p) => p.arc(540, y + r, r, 0, Math.PI * 2));
+      y += r * 2 + 24;
+    }
+    if (d.sub) {
+      ctx.font = `600 ${d.story ? 36 : 32}px ${SANS}`;
+      ctx.fillStyle = c.accent;
+      ctx.fillText(`— ${d.sub}`, 540, y);
+    }
+    if (d.kicker) {
+      ctx.font = `700 24px ${SANS}`;
+      ctx.fillStyle = withAlpha(c.ink, 0.6);
+      spacedText(ctx, d.kicker.toUpperCase(), 540, d.story ? 220 : 130, 6);
+    }
+    drawFooter(ctx, d, c);
+  },
+  tip(ctx, d, c) {
+    drawTop(ctx, d, c, { size: 0.85 });
+    let y = d.story ? 330 : 210;
+    const label = (d.kicker || 'TIP').toUpperCase();
+    ctx.font = `700 ${d.story ? 32 : 28}px ${SANS}`;
+    const lw = ctx.measureText(label).width + 70;
+    ctx.fillStyle = c.accent;
+    ctx.beginPath();
+    ctx.roundRect(540 - lw / 2, y, lw, 64, 32);
+    ctx.fill();
+    ctx.fillStyle = c.onAccent;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 540, y + 33);
+    y = textBlock(ctx, { ...d, kicker: '' }, 540, y + 120, { colors: c, scale: d.story ? 1.05 : 1 });
+    if (d.photo) {
+      const w = d.story ? 520 : 380;
+      const h = d.story ? 520 : Math.min(380, d.H - 200 - (y + 30));
+      if (h > 120) photoIn(ctx, d.photo, 540 - w / 2, y + 30, w, h, (p) => p.roundRect(540 - w / 2, y + 30, w, h, 28));
+    }
+    drawFooter(ctx, d, c);
+  },
+  text(ctx, d, c) {
+    drawTop(ctx, d, c);
+    ctx.strokeStyle = withAlpha(c.accent, 0.5);
+    ctx.lineWidth = 3;
+    ctx.strokeRect(50, 50, 980, d.H - 100);
+    textBlock(ctx, d, 540, d.story ? 620 : 380, { colors: c, scale: 1.1 });
+    drawFooter(ctx, d, c);
+  },
+};
+
+function designInputs() {
+  const w = workspaces.find((x) => x.id === $('#dClient').value);
+  const b = w?.brand || {};
+  return {
+    w,
+    b,
+    kicker: $('#dKicker').value.trim(),
+    head: $('#dHead').value,
+    accentLine: $('#dAccent').value,
+    sub: $('#dSub').value.trim(),
+    cta: $('#dCta').value.trim(),
+    badge: $('#dBadge').value.trim(),
+    contact: [b.phone, b.website].filter(Boolean).join('  ·  '),
+    style: $('#dStyle').value,
+  };
+}
+
+async function drawDesign(canvas, template = dTemplate, inputs = null) {
+  const W = canvas.width;
+  const H = canvas.height;
+  const i = inputs || designInputs();
+  const ctx = canvas.getContext('2d');
+  const c = palette(i.b, i.style);
+  const d = { ...i, H, story: H > 1500, photo: dPhotoBitmap, photo2: dPhoto2Bitmap, logo: await wsLogo(i.w), wsName: i.w?.name || '' };
+  ctx.save();
+  ctx.setTransform(W / 1080, 0, 0, W / 1080, 0, 0);
+  ctx.fillStyle = c.bg;
+  ctx.fillRect(0, 0, 1080, H * (1080 / W));
+  d.H = H * (1080 / W);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  (DRAW[template] || DRAW.hero)(ctx, d, c);
+  ctx.restore();
+}
+
+// Template picker: one small preview per template (post size).
+function renderTemplateGrid() {
+  const grid = $('#dTemplates');
+  if (!grid.children.length) {
+    grid.innerHTML = TEMPLATES.map(
+      (t) => `<button type="button" class="tpl" data-tpl="${t.id}"><canvas width="216" height="270"></canvas><span>${esc(tr(t.ml, t.en))}</span></button>`,
+    ).join('');
+  }
+  grid.querySelectorAll('.tpl').forEach((b) => b.classList.toggle('on', b.dataset.tpl === dTemplate));
+}
+let thumbTimer = null;
+function drawThumbs() {
+  clearTimeout(thumbTimer);
+  thumbTimer = setTimeout(async () => {
+    const big = document.createElement('canvas');
+    big.width = 1080;
+    big.height = 1350;
+    const inputs = designInputs();
+    for (const b of $$('#dTemplates .tpl')) {
+      await drawDesign(big, b.dataset.tpl, inputs);
+      const c = b.querySelector('canvas');
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.drawImage(big, 0, 0, c.width, c.height);
+    }
+  }, 250);
 }
 let drawTimer = null;
 function drawDesigns() {
@@ -2100,7 +2462,54 @@ function drawDesigns() {
     drawDesign($('#dPost'));
     drawDesign($('#dStory'));
   }, 60);
+  drawThumbs();
 }
+
+function openDesigner() {
+  const sel = $('#dClient');
+  sel.innerHTML = `<option value="">${tr('Client ഇല്ല (default style)', 'No client (default style)')}</option>` + workspaces.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
+  sel.value = composerWs()?.id || '';
+  const imgs = picked.filter(isImage);
+  dPhotoBitmap = null;
+  dPhoto2Bitmap = null;
+  $('#dPhotoNote').textContent = imgs[0] ? tr(`Composer-ലെ photo: ${imgs[0].name}`, `Composer photo: ${imgs[0].name}`) : '';
+  Promise.all([imgs[0] ? createImageBitmap(imgs[0]) : null, imgs[1] ? createImageBitmap(imgs[1]) : null]).then(([a, b]) => {
+    dPhotoBitmap = a;
+    dPhoto2Bitmap = b;
+    if (!a && dTemplate !== 'quote' && dTemplate !== 'tip') dTemplate = 'text';
+    renderTemplateGrid();
+    drawDesigns();
+  });
+  renderTemplateGrid();
+  $('#designer').hidden = false;
+}
+$('#designOpen').addEventListener('click', openDesigner);
+$('#dCancel').addEventListener('click', () => ($('#designer').hidden = true));
+$('#dTemplates').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tpl]');
+  if (!b) return;
+  dTemplate = b.dataset.tpl;
+  renderTemplateGrid();
+  drawDesign($('#dPost'));
+  drawDesign($('#dStory'));
+});
+$('#dPhoto').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  dPhotoBitmap = await createImageBitmap(f);
+  $('#dPhotoNote').textContent = f.name;
+  if (dTemplate === 'text') dTemplate = 'hero';
+  renderTemplateGrid();
+  drawDesigns();
+});
+$('#dPhoto2').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  dPhoto2Bitmap = await createImageBitmap(f);
+  drawDesigns();
+});
+['dClient', 'dStyle', 'dKicker', 'dHead', 'dAccent', 'dSub', 'dCta', 'dBadge'].forEach((id) => $('#' + id).addEventListener('input', () => drawDesigns()));
+
 async function useDesign(asStory) {
   await drawDesign($('#dPost'));
   await drawDesign($('#dStory'));

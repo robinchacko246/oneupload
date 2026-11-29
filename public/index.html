@@ -519,21 +519,28 @@
   <div class="overlay" id="designer" hidden>
     <div class="stage edit-box design-card" role="dialog" aria-modal="true" aria-labelledby="designTitle">
       <h3 id="designTitle">🎨 Design</h3>
+      <div class="tpl-grid" id="dTemplates"></div>
       <div class="design-grid">
         <div class="design-form">
-          <label class="group"><span class="label">Client</span><select class="text" id="dClient"></select></label>
-          <label class="group"><span class="label">Layout</span>
-            <select class="text" id="dLayout">
-              <option value="hero" data-en="Photo + text below">Photo + താഴെ text</option>
-              <option value="frame" data-en="Photo in a frame">Frame-ൽ photo</option>
-              <option value="text" data-en="Text only">Text മാത്രം</option>
-            </select></label>
+          <div class="bio-two">
+            <label class="group"><span class="label">Client</span><select class="text" id="dClient"></select></label>
+            <label class="group"><span class="label" data-en="Colour style">Colour style</span>
+              <select class="text" id="dStyle">
+                <option value="brand" data-en="Brand colours">Brand colours</option>
+                <option value="light" data-en="Light">Light</option>
+                <option value="bold" data-en="Bold accent">Bold accent</option>
+              </select></label>
+          </div>
           <div class="group"><span class="label">Photo</span><input type="file" id="dPhoto" accept="image/*" /><small class="muted" id="dPhotoNote"></small></div>
+          <div class="group"><span class="label" data-en="Photo 2 (for “2 photos”)">Photo 2 (“2 photos”-ന്)</span><input type="file" id="dPhoto2" accept="image/*" /></div>
           <label class="group"><span class="label" data-en="Small line on top">മുകളിലെ ചെറിയ വരി</span><input class="text" id="dKicker" maxlength="40" placeholder="BRIDAL SEASON 2027" /></label>
-          <label class="group"><span class="label">Headline</span><input class="text" id="dHead" maxlength="60" placeholder="Your dream look," /></label>
-          <label class="group"><span class="label" data-en="Second line (italic, accent colour)">രണ്ടാം വരി (italic, accent colour)</span><input class="text" id="dAccent" maxlength="60" placeholder="booked early." /></label>
-          <label class="group"><span class="label" data-en="Detail line">വിവരം</span><input class="text" id="dSub" maxlength="90" placeholder="First 10 bridal bookings: 10% OFF" /></label>
-          <label class="group"><span class="label" data-en="Button text">Button text</span><input class="text" id="dCta" maxlength="40" placeholder="DM to book" /></label>
+          <label class="group"><span class="label">Headline</span><input class="text" id="dHead" maxlength="80" placeholder="Your dream look," /></label>
+          <label class="group"><span class="label" data-en="Second line (italic, accent colour)">രണ്ടാം വരി (italic, accent colour)</span><input class="text" id="dAccent" maxlength="80" placeholder="booked early." /></label>
+          <label class="group"><span class="label" data-en="Detail line (Quote: the person’s name)">വിവരം (Quote-ൽ ആളുടെ പേര്)</span><input class="text" id="dSub" maxlength="90" placeholder="Bridal makeup · Hair · Saree draping" /></label>
+          <div class="bio-two">
+            <label class="group"><span class="label" data-en="Button text">Button text</span><input class="text" id="dCta" maxlength="40" placeholder="DM to book" /></label>
+            <label class="group"><span class="label" data-en="Badge (Offer)">Badge (Offer)</span><input class="text" id="dBadge" maxlength="16" placeholder="10% OFF" /></label>
+          </div>
         </div>
         <div class="design-prev">
           <div><canvas id="dPost" width="1080" height="1350"></canvas><small>Post 4:5</small></div>
