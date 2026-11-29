@@ -1205,3 +1205,24 @@ textarea, input.text, select.text { background: #1a1a1a; }
 .slot-list { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; }
 .slot { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line, #2a2a2a); border-radius: 999px; font-weight: 600; }
 .slot button { background: none; border: 0; color: inherit; opacity: .6; cursor: pointer; }
+
+/* ---------- clients, AI caption, designer ---------- */
+.ws-switch { padding: 4px 12px 8px; }
+.ws-switch select { width: 100%; background: var(--panel-2, #1b1b1b); color: inherit; border: 1px solid var(--line, #2a2a2a); border-radius: 10px; padding: 8px 10px; font-weight: 600; }
+.ws-tag { display: inline-block; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line-strong, #3a3a3a); font-size: 11px; }
+.ws-item { display: flex; gap: 10px; align-items: center; }
+.ws-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.ws-logo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ws-logo img { height: 56px; max-width: 160px; object-fit: contain; background: repeating-conic-gradient(#2a2a2a 0 25%, #1f1f1f 0 50%) 50% / 16px 16px; border-radius: 8px; padding: 4px; }
+.cap-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.cap-tools .counter { margin-left: auto; }
+.text.mini { width: auto; padding: 6px 8px; font-size: 13px; }
+.wm-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.stage.edit-box.design-card { width: min(1060px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
+.design-grid { display: grid; grid-template-columns: 320px 1fr; gap: 20px; }
+.design-form .group { display: block; margin-bottom: 8px; }
+.design-prev { display: flex; gap: 16px; align-items: flex-start; justify-content: center; }
+.design-prev > div { display: grid; gap: 6px; justify-items: center; }
+.design-prev canvas { width: 260px; height: auto; border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+.design-prev > div:last-child canvas { width: 200px; }
+@media (max-width: 820px) { .design-grid { grid-template-columns: 1fr; } .design-prev canvas { width: 46vw; } .design-prev > div:last-child canvas { width: 34vw; } }

@@ -15,6 +15,8 @@ import { hashPassword, hmac, safeEqual, verifyPassword } from './secure.js';
 import { blobAccess, useBlob, withBlobAccess } from './store.js';
 import { getAnalytics } from './analytics.js';
 import { mcpHandler } from './mcp.js';
+import { aiConfigured, writeCaption } from './ai.js';
+import { canWatermarkVideo, watermarkVideo } from './watermark.js';
 import { migrateLegacyData } from './migrate.js';
 import {
   deleteYouTubeVideo,
@@ -410,6 +412,8 @@ app.get(
       maxVideoBytes: MAX_VIDEO_BYTES,
       youtubeConfigured: youtubeConfigured(),
       metaConfigured: metaConfigured(),
+      aiCaptions: aiConfigured(),
+      videoWatermark: canWatermarkVideo(),
       storageWarning: config.onVercel && !useBlob ? 'No Vercel Blob store is connected, so uploads will not work.' : null,
     });
   }),
@@ -428,7 +432,7 @@ app.post(
       body: req.body,
       request: req,
       onBeforeGenerateToken: async (pathname) => {
-        if (!pathname.startsWith('uploads/')) throw new Error('Bad upload path');
+        if (!pathname.startsWith('uploads/') && !pathname.startsWith('brand/')) throw new Error('Bad upload path');
         return {
           allowedContentTypes: ['video/*', 'image/jpeg', 'image/png', 'image/webp'],
           maximumSizeInBytes: MAX_VIDEO_BYTES,
@@ -478,6 +482,8 @@ function readFields(b) {
     privacy: ['public', 'unlisted', 'private'].includes(b.privacy) ? b.privacy : 'public',
     // Posted as a comment right after an Instagram / Facebook post goes out.
     firstComment: String(b.firstComment || '').trim().slice(0, 2200),
+    // Put the client's logo on videos (photos get it in the browser before upload).
+    watermark: b.watermark === true || b.watermark === '1' || b.watermark === 'on',
     // "now" = post right away, "schedule" = post at scheduledAt, "draft" = keep for later.
     mode: ['schedule', 'draft', 'queue'].includes(b.mode) ? b.mode : 'now',
     scheduledAt: b.scheduledAt ? new Date(b.scheduledAt) : null,
@@ -536,6 +542,7 @@ function inputFromPost(post) {
     tags: i.tags || [],
     privacy: i.privacy || 'public',
     firstComment: i.firstComment || '',
+    watermark: Boolean(i.watermark),
   };
 }
 
@@ -557,7 +564,7 @@ async function createPost(userId, fields, source, fileName, mediaKinds = []) {
     type: fields.type,
     caption: fields.caption,
     fileName,
-    input: { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment },
+    input: { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment, watermark: fields.watermark },
     targets,
     mediaSource: later ? source : null, // the video waits in storage until it is posted
   });
@@ -705,6 +712,8 @@ async function runPost(post, input, source, only = null) {
   };
 
   let tempFile = null;
+  const extraTemp = [];
+  let wmBlob = null;
   try {
     let filePath = source.path;
     let videoUrl = null;
@@ -712,6 +721,20 @@ async function runPost(post, input, source, only = null) {
     if (source.kind === 'multi') {
       keys.forEach((k) => update(k, { message: 'Preparing photos' }));
       items = await Promise.all(source.items.map(async (i) => ({ kind: i.media, url: await publicUrlFor(i) })));
+    } else if (source.kind === 'igpost') {
+      // A recycled post: its photos / video are taken from the earlier Instagram post.
+      keys.forEach((k) => update(k, { message: 'Getting the media from Instagram' }));
+      const m = await igSourceMedia(post.userId, source, 'media_type,media_url,children{media_type,media_url}');
+      if (m.media_type === 'VIDEO') {
+        if (!m.media_url) throw new Error('Instagram did not give a download link for this video');
+        tempFile = path.join(config.paths.uploads, `${post.id}.mp4`);
+        await downloadTo(m.media_url, tempFile);
+        filePath = tempFile;
+        videoUrl = m.media_url;
+      } else {
+        items = (m.children?.data?.length ? m.children.data : [m]).map((c) => ({ kind: c.media_type === 'VIDEO' ? 'video' : 'image', url: c.media_url }));
+        if (items.some((i) => !i.url)) throw new Error('Instagram did not give a download link for this post');
+      }
     } else if (source.kind === 'ig') {
       keys.forEach((k) => update(k, { message: 'Getting the video from Instagram' }));
       const m = await igSourceMedia(post.userId, source);
@@ -732,6 +755,26 @@ async function runPost(post, input, source, only = null) {
       }
     } else if (config.baseUrl.startsWith('https://')) {
       videoUrl = publicMediaUrl(source.name);
+    }
+
+    // Client logo on the video.
+    if (input.watermark && filePath && !items) {
+      const wm = await watermarkVideoFor(post, filePath, (msg) => keys.forEach((k) => update(k, { message: msg }))).catch((err) => {
+        console.error('[watermark]', err.message);
+        keys.forEach((k) => update(k, { message: 'Logo could not be added; posting without it' }));
+        return null;
+      });
+      if (wm) {
+        extraTemp.push(wm.file, wm.logo);
+        filePath = wm.file;
+        if (keys.some((k) => post.targets[k].platform === 'instagram')) {
+          const b = await withBlobAccess((access) =>
+            blobPut(`uploads/wm-${post.id}.mp4`, fs.createReadStream(wm.file), { access, contentType: 'video/mp4', addRandomSuffix: true, multipart: true }),
+          );
+          wmBlob = b.url;
+          videoUrl = await signedBlobUrl(b.url);
+        }
+      }
     }
 
     const run = (key) => {
@@ -810,6 +853,8 @@ async function runPost(post, input, source, only = null) {
     post.status = 'posted';
     liveJobs.delete(post.id);
     if (tempFile) fs.rmSync(tempFile, { force: true });
+    extraTemp.forEach((f) => f && fs.rmSync(f, { force: true }));
+    if (wmBlob) await blobDel(wmBlob).catch(() => {});
     if (!failed) await deleteSourceVideo(source);
   }
 }
@@ -820,7 +865,7 @@ function firstMedia(p) {
   const src = p.mediaSource || p.retrySource;
   if (!src) return null;
   if (src.kind === 'multi') return src.items?.[0] || null;
-  if (src.kind === 'ig') return { ...src, media: 'image' }; // shown with Instagram's cover image
+  if (src.kind === 'ig' || src.kind === 'igpost') return { ...src, media: 'image' }; // shown with Instagram's cover image
   return { ...src, media: src.media || 'video' };
 }
 function previewOf(p) {
@@ -857,9 +902,9 @@ app.get(
     if (!m) return res.status(404).end();
     res.set('Cache-Control', 'private, max-age=3000');
     if (m.kind === 'blob') return res.redirect(302, await signedBlobUrl(m.url));
-    if (m.kind === 'ig') {
+    if (m.kind === 'ig' || m.kind === 'igpost') {
       const info = await igSourceMedia(req.userId, m, 'thumbnail_url,media_url,media_type').catch(() => null);
-      const url = info?.thumbnail_url || (info?.media_type === 'IMAGE' ? info.media_url : null);
+      const url = info?.thumbnail_url || (info?.media_type !== 'VIDEO' ? info?.media_url : null);
       return url ? res.redirect(302, url) : res.status(404).end();
     }
     if (m.kind === 'file' && m.path && fs.existsSync(m.path)) return res.sendFile(path.resolve(m.path));
@@ -1105,6 +1150,7 @@ async function editPost(userId, id, b) {
       tags: b.tags ?? post.input?.tags,
       privacy: b.privacy ?? post.input?.privacy,
       firstComment: b.firstComment ?? post.input?.firstComment,
+      watermark: b.watermark ?? post.input?.watermark,
       mode: b.mode ?? (post.status === 'scheduled' ? 'schedule' : 'draft'),
       scheduledAt: b.scheduledAt ?? post.scheduledAt,
     });
@@ -1117,7 +1163,7 @@ async function editPost(userId, id, b) {
     post.caption = fields.caption;
     post.status = state;
     post.scheduledAt = fields.mode === 'schedule' ? fields.scheduledAt.toISOString() : null;
-    post.input = { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment };
+    post.input = { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment, watermark: fields.watermark };
     post.claimedAt = null;
     return publicPost(await db.savePost(post));
 }
@@ -1580,6 +1626,175 @@ app.get(
     db.countBioView(page.id).catch(() => {});
     res.set('Cache-Control', 'no-store');
     res.type('html').send(renderBioPage(page, extra));
+  }),
+);
+
+// ---------- client workspaces + brand kit ----------
+function readBrand(b, old = {}) {
+  const str = (v, n) => String(v ?? '').trim().slice(0, n);
+  const color = (v, d) => (/^#[0-9a-f]{6}$/i.test(v) ? v : d);
+  const logoUrl = b.logoUrl === null ? null : b.logoUrl && isBlobUrl(b.logoUrl) ? String(b.logoUrl) : old.logoUrl || null;
+  const wm = b.watermark || {};
+  return {
+    about: str(b.about, 400),
+    phone: str(b.phone, 40),
+    website: str(b.website, 120),
+    location: str(b.location, 120),
+    tone: str(b.tone, 400),
+    hashtags: str(b.hashtags, 300),
+    bg: color(b.bg, '#141110'),
+    accent: color(b.accent, '#c9a46b'),
+    text: color(b.text, '#f6efe5'),
+    logoUrl,
+    watermark: {
+      on: Boolean(wm.on),
+      position: ['tl', 'tr', 'bl', 'br'].includes(wm.position) ? wm.position : 'br',
+      size: Math.min(0.5, Math.max(0.05, Number(wm.size) || 0.18)),
+      opacity: Math.min(1, Math.max(0.1, Number(wm.opacity) || 0.9)),
+    },
+  };
+}
+const wsOut = (w, channels) => ({ id: w.id, name: w.name, brand: { ...w.brand, logoUrl: undefined, hasLogo: Boolean(w.brand.logoUrl) }, channelIds: channels.filter((c) => c.workspaceId === w.id).map((c) => c.id) });
+
+app.get(
+  '/api/workspaces',
+  asyncRoute(async (req, res) => {
+    const [list, channels] = await Promise.all([db.listWorkspaces(req.userId), db.listChannels(req.userId)]);
+    res.json(list.map((w) => wsOut(w, channels)));
+  }),
+);
+
+app.post(
+  '/api/workspaces',
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const name = String(b.name || '').trim().slice(0, 60);
+    if (!name) throw httpError(400, 'Give the client a name');
+    const old = b.id ? await db.getWorkspace(req.userId, String(b.id)) : null;
+    if (b.id && !old) throw httpError(404, 'Client not found');
+    const brand = readBrand(b.brand || {}, old?.brand);
+    if (old?.brand.logoUrl && old.brand.logoUrl !== brand.logoUrl) await blobDel(old.brand.logoUrl).catch(() => {});
+    const w = await db.saveWorkspace(req.userId, old?.id || null, name, brand);
+    if (Array.isArray(b.channelIds)) {
+      const channels = await db.listChannels(req.userId);
+      for (const c of channels) {
+        const want = b.channelIds.includes(c.id);
+        if (want && c.workspaceId !== w.id) await db.setChannelWorkspace(req.userId, c.id, w.id);
+        if (!want && c.workspaceId === w.id) await db.setChannelWorkspace(req.userId, c.id, null);
+      }
+    }
+    res.json(wsOut(w, await db.listChannels(req.userId)));
+  }),
+);
+
+app.post(
+  '/api/workspaces/:id/delete',
+  asyncRoute(async (req, res) => {
+    const w = await db.getWorkspace(req.userId, req.params.id);
+    if (w?.brand.logoUrl) await blobDel(w.brand.logoUrl).catch(() => {});
+    await db.deleteWorkspace(req.userId, req.params.id);
+    res.json({ ok: true });
+  }),
+);
+
+// The logo, served from this app (same origin, so the browser can draw it on photos).
+app.get(
+  '/api/workspaces/:id/logo',
+  asyncRoute(async (req, res) => {
+    const w = await db.getWorkspace(req.userId, req.params.id);
+    if (!w?.brand.logoUrl) return res.status(404).end();
+    const result = await withBlobAccess((access) => blobGet(w.brand.logoUrl, { access, useCache: false }));
+    if (!result?.stream) return res.status(404).end();
+    res.set('Content-Type', result.blob?.contentType || 'image/png');
+    res.set('Cache-Control', 'private, max-age=300');
+    Readable.fromWeb(result.stream).pipe(res);
+  }),
+);
+
+// The workspace whose logo goes on this post's video (the first channel's client that has a logo).
+async function watermarkVideoFor(post, filePath, onStatus) {
+  if (!canWatermarkVideo()) throw new Error('ffmpeg is not available');
+  const channels = await db.listChannels(post.userId);
+  const wsIds = Object.keys(post.targets).map((k) => channels.find((c) => c.id === k)?.workspaceId).filter(Boolean);
+  let ws = null;
+  for (const id of wsIds) {
+    const w = await db.getWorkspace(post.userId, id);
+    if (w?.brand.logoUrl) {
+      ws = w;
+      break;
+    }
+  }
+  if (!ws) throw new Error('No client logo for these channels');
+  onStatus('Adding the logo');
+  const logo = path.join(config.paths.uploads, `${post.id}-logo.png`);
+  await downloadBlob(ws.brand.logoUrl, logo);
+  const file = path.join(config.paths.uploads, `${post.id}-wm.mp4`);
+  await watermarkVideo(filePath, logo, file, ws.brand.watermark || {});
+  return { file, logo };
+}
+
+// ---------- AI caption ----------
+app.post(
+  '/api/ai/caption',
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    let image = null;
+    const m = String(b.image || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (m) {
+      if (m[2].length > 5_000_000) throw httpError(400, 'Image is too big; send a smaller preview');
+      image = { mediaType: m[1], data: m[2] };
+    }
+    const w = b.workspaceId ? await db.getWorkspace(req.userId, String(b.workspaceId)) : null;
+    const brand = w ? { ...w.brand, name: w.name } : {};
+    res.json(
+      await writeCaption({
+        image,
+        brand,
+        notes: String(b.notes || '').slice(0, 1000),
+        language: ['mix', 'en', 'ml'].includes(b.language) ? b.language : 'mix',
+        kind: ['post', 'reel', 'story'].includes(b.kind) ? b.kind : 'post',
+      }),
+    );
+  }),
+);
+
+// ---------- evergreen: post a sent post again later ----------
+app.post(
+  '/api/jobs/:id/recycle',
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const post = await db.getPost(req.userId, req.params.id);
+    if (!post || post.status !== 'posted') throw httpError(400, 'Only sent posts can be posted again');
+    if (post.type === 'story') throw httpError(400, 'Stories cannot be recycled');
+    const igKey = Object.keys(post.targets).find((k) => post.targets[k].platform === 'instagram' && post.targets[k].state === 'done' && post.targets[k].postId && !post.targets[k].deleted);
+    if (!igKey) throw httpError(400, 'Only posts that went out on Instagram can be recycled (the media is taken from there)');
+    const everyDays = Math.min(365, Math.max(7, Number(b.everyDays) || 60));
+    const times = Math.min(6, Math.max(1, Number(b.times) || 1));
+    const ch = await db.getChannel(req.userId, igKey);
+    if (!ch) throw httpError(400, 'That Instagram account is no longer connected');
+    const m = await instagramMediaUrl(pageFromChannel(db.withSecret(ch)), post.targets[igKey].postId, 'media_type,children{media_type}');
+    const kinds = m.media_type === 'VIDEO' ? [] : (m.children?.data?.length ? m.children.data : [m]).map((c) => (c.media_type === 'VIDEO' ? 'video' : 'image'));
+    const channelIds = Object.keys(post.targets).filter((k) => post.targets[k].state === 'done' && !post.targets[k].deleted);
+    const base = Date.now();
+    const created = [];
+    for (let n = 1; n <= times; n++) {
+      const at = new Date(base + n * everyDays * 864e5);
+      const fields = readFields({
+        channels: channelIds.join(','),
+        type: post.type,
+        caption: post.caption,
+        ytTitle: post.input?.ytTitle,
+        ytDescription: post.input?.ytDescription,
+        tags: post.input?.tags,
+        privacy: post.input?.privacy,
+        firstComment: post.input?.firstComment,
+        mode: 'schedule',
+        scheduledAt: at.toISOString(),
+      });
+      const copy = await createPost(req.userId, fields, { kind: 'igpost', channelId: igKey, mediaId: post.targets[igKey].postId }, post.fileName, kinds);
+      created.push(publicPost(copy));
+    }
+    res.json({ created });
   }),
 );
 

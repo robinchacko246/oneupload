@@ -86,6 +86,15 @@ export function ensureSchema() {
         last_run timestamptz,
         created_at timestamptz NOT NULL DEFAULT now()
       )`,
+      // Client workspaces: a name + brand kit; channels belong to at most one.
+      `CREATE TABLE IF NOT EXISTS workspaces (
+        id text PRIMARY KEY,
+        user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name text NOT NULL,
+        brand jsonb NOT NULL DEFAULT '{}'::jsonb,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
+      'ALTER TABLE channels ADD COLUMN IF NOT EXISTS workspace_id text',
       // Per-user settings (queue times).
       `ALTER TABLE users ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}'::jsonb`,
       // Claude connector (MCP): sha256 of the user's connector key.
@@ -150,6 +159,7 @@ const channelRow = (r) =>
     username: r.username,
     avatar: r.avatar,
     info: r.info || {},
+    workspaceId: r.workspace_id || null,
     createdAt: iso(r.created_at),
     _secret: r.secret,
   };
@@ -450,4 +460,33 @@ export async function markRuleRun(id, done) {
 
 export async function deleteRule(userId, id) {
   await q('DELETE FROM repurpose_rules WHERE user_id = $1 AND id = $2', [userId, id]);
+}
+
+// ---------------- client workspaces ----------------
+
+const wsRow = (r) => r && { id: r.id, userId: r.user_id, name: r.name, brand: r.brand || {}, createdAt: iso(r.created_at) };
+
+export async function listWorkspaces(userId) {
+  return (await q('SELECT * FROM workspaces WHERE user_id = $1 ORDER BY created_at', [userId])).map(wsRow);
+}
+
+export async function getWorkspace(userId, id) {
+  const [r] = await q('SELECT * FROM workspaces WHERE user_id = $1 AND id = $2', [userId, id]);
+  return wsRow(r);
+}
+
+export async function saveWorkspace(userId, id, name, brand) {
+  const [r] = id
+    ? await q('UPDATE workspaces SET name = $3, brand = $4 WHERE user_id = $1 AND id = $2 RETURNING *', [userId, id, name, JSON.stringify(brand)])
+    : await q('INSERT INTO workspaces (id, user_id, name, brand) VALUES ($1, $2, $3, $4) RETURNING *', [newId(), userId, name, JSON.stringify(brand)]);
+  return wsRow(r);
+}
+
+export async function deleteWorkspace(userId, id) {
+  await q('UPDATE channels SET workspace_id = NULL WHERE user_id = $1 AND workspace_id = $2', [userId, id]);
+  await q('DELETE FROM workspaces WHERE user_id = $1 AND id = $2', [userId, id]);
+}
+
+export async function setChannelWorkspace(userId, channelId, workspaceId) {
+  await q('UPDATE channels SET workspace_id = $3 WHERE user_id = $1 AND id = $2', [userId, channelId, workspaceId || null]);
 }

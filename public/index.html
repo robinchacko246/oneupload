@@ -52,6 +52,9 @@
       </a>
     </nav>
 
+    <div class="ws-switch">
+      <select id="wsSwitch" title="Client"></select>
+    </div>
     <div class="side-head">
       <span>Channels</span>
       <a class="icon-btn" href="#channels" data-view-link="channels" title="Manage channels"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
@@ -121,7 +124,17 @@
           <div class="group">
             <span class="label">Caption</span>
             <textarea name="caption" rows="5" maxlength="2200" placeholder="Caption എഴുതൂ… #kerala #travel" data-en-ph="Write a caption… #kerala #travel"></textarea>
-            <div class="counter" id="capCount">0 / 2200</div>
+            <div class="cap-tools">
+              <button type="button" class="btn small" id="aiCaption">✨ AI caption</button>
+              <select class="text mini" id="aiLang" title="Caption language">
+                <option value="mix">Malayalam + English</option>
+                <option value="en">English</option>
+                <option value="ml">Malayalam</option>
+              </select>
+              <button type="button" class="btn small" id="designOpen">🎨 Design post / story</button>
+              <label class="wm-check" id="wmCheck" hidden><input type="checkbox" name="watermark" value="1" /> <span data-en="Add client logo">Client logo ചേർക്കുക</span></label>
+              <div class="counter" id="capCount">0 / 2200</div>
+            </div>
             <p class="muted story-note" id="storyNote" hidden data-en="Stories do not show a caption. It is kept here as your note.">Stories-ൽ caption കാണിക്കില്ല. ഇത് നിങ്ങളുടെ note ആയി സൂക്ഷിക്കും.</p>
           </div>
 
@@ -374,6 +387,51 @@
       </div>
     </section>
     <section class="card">
+      <div class="card-title"><h2>Clients</h2><button class="btn small" id="wsNew" type="button">＋ New client</button></div>
+      <p class="muted" data-en="Group channels by client. Each client has a brand kit (logo, colours, contact, tone) used for designs, logos on photos/videos and AI captions.">Channels client തിരിച്ച് വെക്കാം. ഓരോ client-നും ഒരു brand kit (logo, colours, contact, tone): designs-നും, photos/videos-ലെ logo-ക്കും, AI captions-നും ഇത് ഉപയോഗിക്കും.</p>
+      <div id="wsList" class="bio-list"></div>
+    </section>
+    <section class="card" id="wsEditor" hidden>
+      <div class="card-title"><h2 id="wsEditTitle">New client</h2></div>
+      <form id="wsForm" class="bio-form">
+        <label class="group"><span class="label">Client name</span><input class="text" name="name" required maxlength="60" placeholder="Elan Glam" /></label>
+        <div class="group"><span class="label" data-en="Channels of this client">ഈ client-ന്റെ channels</span><div class="channel-picker" id="wsChannels"></div></div>
+        <div class="group"><span class="label">Logo <small class="muted" data-en="(PNG with transparent background works best)">(transparent PNG ആണ് നല്ലത്)</small></span>
+          <div class="ws-logo"><img id="wsLogoPrev" alt="" hidden /><input type="file" id="wsLogoFile" accept="image/png,image/jpeg,image/webp" /><button type="button" class="btn small ghost" id="wsLogoRemove" hidden>Remove logo</button></div>
+        </div>
+        <div class="bio-two">
+          <label class="group"><span class="label">Background</span><input type="color" name="bg" value="#141110" /></label>
+          <label class="group"><span class="label">Accent</span><input type="color" name="accent" value="#c9a46b" /></label>
+        </div>
+        <label class="group"><span class="label">Text colour</span><input type="color" name="text" value="#f6efe5" /></label>
+        <label class="group"><span class="label" data-en="About the business (for AI captions)">Business-നെ കുറിച്ച് (AI captions-ന്)</span><textarea name="about" rows="2" maxlength="400" placeholder="Premium family salon: hair, skin, bridal, groom, kids"></textarea></label>
+        <div class="bio-two">
+          <label class="group"><span class="label">Phone / WhatsApp</span><input class="text" name="phone" maxlength="40" placeholder="6282606676" /></label>
+          <label class="group"><span class="label">Website / handle</span><input class="text" name="website" maxlength="120" placeholder="@elanglamsalon" /></label>
+        </div>
+        <label class="group"><span class="label">Location</span><input class="text" name="location" maxlength="120" placeholder="Kothamangalam | Kuruppampady" /></label>
+        <label class="group"><span class="label" data-en="Tone of voice">എഴുത്തിന്റെ രീതി</span><input class="text" name="tone" maxlength="400" placeholder="Warm, elegant, Malayalam + English" /></label>
+        <label class="group"><span class="label">Hashtags</span><input class="text" name="hashtags" maxlength="300" placeholder="#ElanGlam #KothamangalamSalon" /></label>
+        <div class="group"><span class="label" data-en="Logo on photos and videos">Photos-ലും videos-ലും logo</span>
+          <div class="bio-two">
+            <label class="bio-check"><input type="checkbox" name="wmOn" /> <span data-en="On by default">Default ആയി ഓൺ</span></label>
+            <select class="text" name="wmPosition">
+              <option value="br" data-en="Bottom right">താഴെ വലത്</option>
+              <option value="bl" data-en="Bottom left">താഴെ ഇടത്</option>
+              <option value="tr" data-en="Top right">മുകളിൽ വലത്</option>
+              <option value="tl" data-en="Top left">മുകളിൽ ഇടത്</option>
+            </select>
+          </div>
+          <label class="group"><span class="label" data-en="Logo size">Logo വലിപ്പം</span><input type="range" name="wmSize" min="0.08" max="0.35" step="0.01" value="0.18" /></label>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn ghost" id="wsDelete" hidden>Delete client</button>
+          <button type="button" class="btn" id="wsCancel">Cancel</button>
+          <button type="submit" class="btn-primary" style="width:auto;padding:12px 26px">Save</button>
+        </div>
+      </form>
+    </section>
+    <section class="card">
       <div class="card-title"><h2>Your channels</h2><span class="ml">ചേർത്ത channels</span></div>
       <div id="channelList" class="channel-list"></div>
     </section>
@@ -453,6 +511,56 @@
       <div class="actions">
         <button type="button" class="btn" id="editCancel">Cancel</button>
         <button type="submit" class="btn-primary" style="width:auto;padding:12px 26px">Save</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- design a post / story from the brand kit -->
+  <div class="overlay" id="designer" hidden>
+    <div class="stage edit-box design-card" role="dialog" aria-modal="true" aria-labelledby="designTitle">
+      <h3 id="designTitle">🎨 Design</h3>
+      <div class="design-grid">
+        <div class="design-form">
+          <label class="group"><span class="label">Client</span><select class="text" id="dClient"></select></label>
+          <label class="group"><span class="label">Layout</span>
+            <select class="text" id="dLayout">
+              <option value="hero" data-en="Photo + text below">Photo + താഴെ text</option>
+              <option value="frame" data-en="Photo in a frame">Frame-ൽ photo</option>
+              <option value="text" data-en="Text only">Text മാത്രം</option>
+            </select></label>
+          <div class="group"><span class="label">Photo</span><input type="file" id="dPhoto" accept="image/*" /><small class="muted" id="dPhotoNote"></small></div>
+          <label class="group"><span class="label" data-en="Small line on top">മുകളിലെ ചെറിയ വരി</span><input class="text" id="dKicker" maxlength="40" placeholder="BRIDAL SEASON 2027" /></label>
+          <label class="group"><span class="label">Headline</span><input class="text" id="dHead" maxlength="60" placeholder="Your dream look," /></label>
+          <label class="group"><span class="label" data-en="Second line (italic, accent colour)">രണ്ടാം വരി (italic, accent colour)</span><input class="text" id="dAccent" maxlength="60" placeholder="booked early." /></label>
+          <label class="group"><span class="label" data-en="Detail line">വിവരം</span><input class="text" id="dSub" maxlength="90" placeholder="First 10 bridal bookings: 10% OFF" /></label>
+          <label class="group"><span class="label" data-en="Button text">Button text</span><input class="text" id="dCta" maxlength="40" placeholder="DM to book" /></label>
+        </div>
+        <div class="design-prev">
+          <div><canvas id="dPost" width="1080" height="1350"></canvas><small>Post 4:5</small></div>
+          <div><canvas id="dStory" width="1080" height="1920"></canvas><small>Story 9:16</small></div>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="dCancel">Cancel</button>
+        <button type="button" class="btn" id="dUseStory" data-en="Use as story">Story ആയി ഉപയോഗിക്കൂ</button>
+        <button type="button" class="btn-primary" style="width:auto;padding:12px 22px" id="dUsePost" data-en="Use as post">Post ആയി ഉപയോഗിക്കൂ</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="recycler" hidden>
+    <form class="stage edit-box" id="recycleForm" role="dialog" aria-modal="true" aria-labelledby="recycleTitle">
+      <h3 id="recycleTitle">♻ Post again later</h3>
+      <p class="muted" data-en="The same caption goes out again on the same channels. Photos/videos are taken from the Instagram post, so nothing is stored.">ഇതേ caption ഇതേ channels-ൽ വീണ്ടും പോകും. Photos/videos Instagram post-ൽ നിന്ന് എടുക്കും, storage വേണ്ട.</p>
+      <div class="bio-two">
+        <label class="group"><span class="label" data-en="Every">ഓരോ</span>
+          <select class="text" id="rcEvery"><option value="30">30 days</option><option value="60" selected>60 days</option><option value="90">90 days</option><option value="180">180 days</option></select></label>
+        <label class="group"><span class="label" data-en="How many times">എത്ര തവണ</span>
+          <select class="text" id="rcTimes"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="rcCancel">Cancel</button>
+        <button type="submit" class="btn-primary" style="width:auto;padding:12px 26px">Schedule</button>
       </div>
     </form>
   </div>

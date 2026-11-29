@@ -61,9 +61,12 @@ $('#logout').addEventListener('click', async () => {
 
 // ---------- user & channels ----------
 let status = {};
-let channels = [];
+let channels = []; // channels of the selected client (all when no client is selected)
+let allChannels = [];
+let workspaces = [];
+let currentWs = localStorage.getItem('oneupload.ws') || '';
 let channelHealth = {}; // channel id -> { ok, error } (is the login still working?)
-const chanById = (id) => channels.find((c) => c.id === id);
+const chanById = (id) => allChannels.find((c) => c.id === id) || channels.find((c) => c.id === id);
 
 // Round avatar with a small platform badge. `c` is a channel or a post target.
 function avatar(c, size = '') {
@@ -95,7 +98,8 @@ const channelLabel = (c) => (c.platform === 'instagram' ? `@${c.username || c.na
 async function loadStatus() {
   const s = await apiFetch('/api/status').then((r) => r.json());
   status = s;
-  channels = s.channels || [];
+  allChannels = s.channels || [];
+  applyWs();
   if (s.storageWarning) showBanner(s.storageWarning, true);
   const who = s.user?.name || s.user?.email || '';
   $('#meName').textContent = who;
@@ -164,7 +168,7 @@ $('#channelPicker').addEventListener('change', () => {
 // ---------- Channels page ----------
 function renderChannelList() {
   const order = { youtube: 0, instagram: 1, facebook: 2 };
-  const list = [...channels].sort((a, b) => order[a.platform] - order[b.platform]);
+  const list = [...allChannels].sort((a, b) => order[a.platform] - order[b.platform]);
   $('#channelList').innerHTML = list.length
     ? list
         .map((c) => {
@@ -172,8 +176,9 @@ function renderChannelList() {
           const sub = [NAMES[c.platform], c.platform === 'instagram' && c.info?.pageName ? `Page: ${c.info.pageName}` : '', c.canDelete ? '' : tr('⚠️ delete permission ഇല്ല — Reconnect ചെയ്യൂ', '⚠️ no delete permission — Reconnect')]
             .filter(Boolean)
             .join(' · ');
+          const ws = workspaces.find((w) => w.id === c.workspaceId);
           return `<div class="chrow">${avatar(c)}
-            <span class="txt"><b>${esc(channelLabel(c))}</b><small>${esc(sub)}</small></span>
+            <span class="txt"><b>${esc(channelLabel(c))}</b><small>${esc(sub)}${ws ? ` · <span class="ws-tag">${esc(ws.name)}</span>` : ''}</small></span>
             <span class="acts"><a class="btn small" href="${reconnect}">Reconnect</a>
               <button class="btn small ghost" data-remove-channel="${esc(c.id)}">Remove</button></span>
           </div>`;
@@ -567,7 +572,7 @@ function sendDirect(data, onProgress) {
 
 // Vercel: upload the video to Vercel Blob first (Vercel itself only accepts 4.5 MB per request),
 // then tell the server where it is.
-async function uploadToBlob(file, onProgress) {
+async function uploadToBlob(file, onProgress, folder = 'uploads') {
   const { upload } = await import('https://esm.sh/@vercel/blob@2.9.0/client');
   const safeName = file.name.replace(/[^\w.\-]+/g, '_') || 'file';
   const options = {
@@ -577,10 +582,10 @@ async function uploadToBlob(file, onProgress) {
     onUploadProgress: ({ percentage }) => onProgress(percentage),
   };
   try {
-    return await upload(`uploads/${safeName}`, file, { ...options, access: 'private' });
+    return await upload(`${folder}/${safeName}`, file, { ...options, access: 'private' });
   } catch (err) {
     if (!/access|private|public/i.test(String(err?.message))) throw err;
-    return upload(`uploads/${safeName}`, file, { ...options, access: 'public' });
+    return upload(`${folder}/${safeName}`, file, { ...options, access: 'public' });
   }
 }
 
@@ -597,7 +602,7 @@ async function postUpload(body) {
 
 // Instagram only takes JPEG photos with a width:height ratio between 4:5 and 1.91:1,
 // so photos are converted (and centre-cropped if needed) in the browser first.
-async function toInstagramJpeg(file, crop = true) {
+async function toInstagramJpeg(file, crop = true, logo = null) {
   let bitmap;
   try {
     bitmap = await createImageBitmap(file);
@@ -624,6 +629,7 @@ async function toInstagramJpeg(file, crop = true) {
   canvas.height = Math.round(sh * scale);
   canvas.getContext('2d').drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
   bitmap.close?.();
+  if (logo) drawLogo(canvas.getContext('2d'), canvas.width, canvas.height, logo.img, logo.wm);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
   return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
 }
@@ -631,7 +637,8 @@ async function toInstagramJpeg(file, crop = true) {
 // Photo / carousel post: send each file, then tell the server the list.
 async function sendMedia(files, data, onProgress, crop = true) {
   const prepared = [];
-  for (const f of files) prepared.push(isImage(f) ? await toInstagramJpeg(f, crop) : f);
+  const logo = $('#wmCheck').hidden || !document.querySelector('input[name=watermark]').checked ? null : await wsLogo(composerWs());
+  for (const f of files) prepared.push(isImage(f) ? await toInstagramJpeg(f, crop, logo) : f);
   const total = prepared.reduce((n, f) => n + f.size, 0) || 1;
   if (!status.blobUploads) {
     data.delete('video');
@@ -763,7 +770,10 @@ function updateWhen() {
   }
 }
 $$('input[name=mode]').forEach((r) => r.addEventListener('change', updateWhen));
-$('#channelPicker').addEventListener('change', () => currentMode() === 'queue' && showNextSlot());
+$('#channelPicker').addEventListener('change', () => {
+  if (currentMode() === 'queue') showNextSlot();
+  updateWmCheck();
+});
 $('#quickTimes').addEventListener('click', (e) => {
   const b = e.target.closest('[data-at]');
   if (b) $('#scheduleAt').value = b.dataset.at;
@@ -851,10 +861,11 @@ function renderAll(jobs) {
       const removeBtn = jobActive(j)
         ? ''
         : `<button class="icon-btn" data-remove="${esc(j.id)}" title="${tr('List-ൽ നിന്ന് മാറ്റുക', 'Remove from list')}">${UI_ICONS.remove}</button>`;
+      const recycleBtn = canRecycle(j) ? `<button class="icon-btn" data-recycle="${esc(j.id)}" title="${tr('പിന്നീട് വീണ്ടും post ചെയ്യുക', 'Post again later')}">♻</button>` : '';
       return `<div class="job" data-job="${esc(j.id)}">
         <div class="job-head">
           <b>${esc(titleOf(j))} <span class="muted">· ${typeLabel(j)}</span></b>
-          <span class="menu"><time title="${esc(new Date(j.createdAt).toLocaleString())}">${timeAgo(j.createdAt)}</time>${removeBtn}</span>
+          <span class="menu"><time title="${esc(new Date(j.createdAt).toLocaleString())}">${timeAgo(j.createdAt)}</time>${recycleBtn}${removeBtn}</span>
         </div>
         ${Object.entries(j.platforms || {})
           .map(([p, s]) => {
@@ -933,7 +944,8 @@ function render() {
 
 async function loadJobs() {
   try {
-    allJobs = await apiFetch('/api/jobs').then((r) => r.json());
+    rawJobs = await apiFetch('/api/jobs').then((r) => r.json());
+    allJobs = filterJobs(rawJobs);
   } catch {
     return;
   }
@@ -1044,6 +1056,8 @@ $('#jobs').addEventListener('click', (e) => {
   if (delBtn) return deletePost(delBtn);
   const listBtn = e.target.closest('[data-remove]');
   if (listBtn) return takeOffList(listBtn);
+  const rc = e.target.closest('[data-recycle]');
+  if (rc) return openRecycle(rc.dataset.recycle);
 });
 
 // =====================================================================
@@ -1612,6 +1626,528 @@ $('#ruleList').addEventListener('click', async (e) => {
     await apiFetch(`/api/rules/${encodeURIComponent(del.dataset.ruleDel)}/delete`, { method: 'POST' });
     loadRules();
   }
+});
+
+// =====================================================================
+//  Clients (workspaces) + brand kit
+// =====================================================================
+let rawJobs = [];
+function applyWs() {
+  if (currentWs && !workspaces.some((w) => w.id === currentWs) && workspaces.length) currentWs = '';
+  channels = currentWs ? allChannels.filter((c) => c.workspaceId === currentWs) : allChannels;
+}
+function filterJobs(list) {
+  if (!currentWs) return list;
+  const ids = new Set(allChannels.filter((c) => c.workspaceId === currentWs).map((c) => c.id));
+  return list.filter((j) => Object.keys(j.platforms || {}).some((k) => ids.has(k)));
+}
+function renderWsSwitch() {
+  const sel = $('#wsSwitch');
+  sel.parentElement.hidden = !workspaces.length;
+  sel.innerHTML = `<option value="">${tr('എല്ലാ clients', 'All clients')}</option>` + workspaces.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
+  sel.value = currentWs;
+}
+$('#wsSwitch').addEventListener('change', (e) => {
+  currentWs = e.target.value;
+  localStorage.setItem('oneupload.ws', currentWs);
+  refreshForWs();
+});
+function refreshForWs() {
+  applyWs();
+  allJobs = filterJobs(rawJobs);
+  renderChannelPicker();
+  renderChannelMini();
+  renderSideChannels();
+  render();
+  showView(location.hash.slice(1));
+  updateWmCheck();
+}
+async function loadWorkspaces() {
+  try {
+    workspaces = await apiFetch('/api/workspaces').then((r) => r.json());
+  } catch {
+    return;
+  }
+  if (currentWs && !workspaces.some((w) => w.id === currentWs)) currentWs = '';
+  renderWsSwitch();
+  renderWsList();
+  renderChannelList();
+  if (allChannels.length) refreshForWs();
+}
+setTimeout(loadWorkspaces, 300);
+
+function renderWsList() {
+  $('#wsList').innerHTML = workspaces.length
+    ? workspaces
+        .map((w) => {
+          const chs = w.channelIds.map((id) => chanById(id)).filter(Boolean);
+          return `<div class="bio-item">
+            <div class="ws-item"><span class="ws-dot" style="background:${esc(w.brand.accent || '#c9a46b')}"></span>
+              <div><b>${esc(w.name)}</b><br><small class="muted">${chs.length ? chs.map((c) => esc(channelLabel(c))).join(', ') : tr('Channels ഇല്ല', 'No channels')}${w.brand.hasLogo ? ' · logo ✓' : ''}</small></div></div>
+            <div class="bio-actions"><button class="btn small" data-ws-edit="${esc(w.id)}">Edit</button></div>
+          </div>`;
+        })
+        .join('')
+    : `<div class="empty"><span class="big">🗂</span>${tr('Clients ഇല്ല. "New client" അമർത്തി Cleanxshop, Elan Glam പോലെ ഉണ്ടാക്കൂ.', 'No clients yet. Press "New client" to add one (e.g. Cleanxshop, Elan Glam).')}</div>`;
+}
+
+let wsEditing = null;
+let wsLogoUrl; // undefined = unchanged, null = remove, string = new blob url
+function openWsEditor(w) {
+  wsEditing = w || null;
+  wsLogoUrl = undefined;
+  const f = $('#wsForm');
+  f.reset();
+  const b = w?.brand || {};
+  $('#wsEditTitle').textContent = w ? w.name : tr('പുതിയ client', 'New client');
+  f.name.value = w?.name || '';
+  f.bg.value = b.bg || '#141110';
+  f.accent.value = b.accent || '#c9a46b';
+  f.text.value = b.text || '#f6efe5';
+  ['about', 'phone', 'website', 'location', 'tone', 'hashtags'].forEach((k) => (f[k].value = b[k] || ''));
+  f.wmOn.checked = Boolean(b.watermark?.on);
+  f.wmPosition.value = b.watermark?.position || 'br';
+  f.wmSize.value = b.watermark?.size || 0.18;
+  $('#wsChannels').innerHTML = allChannels
+    .map((c) => {
+      const other = c.workspaceId && c.workspaceId !== w?.id ? workspaces.find((x) => x.id === c.workspaceId) : null;
+      return `<label class="chpick" title="${esc(channelLabel(c))}${other ? ` (${esc(other.name)})` : ''}"><input type="checkbox" value="${esc(c.id)}" ${c.workspaceId && c.workspaceId === w?.id ? 'checked' : ''} />${avatar(c)}<span class="tick">✓</span><small>${esc(channelLabel(c))}</small></label>`;
+    })
+    .join('');
+  const prev = $('#wsLogoPrev');
+  prev.hidden = !b.hasLogo;
+  if (b.hasLogo) prev.src = api(`/api/workspaces/${encodeURIComponent(w.id)}/logo?t=${Date.now()}`);
+  $('#wsLogoRemove').hidden = !b.hasLogo;
+  $('#wsDelete').hidden = !w;
+  $('#wsEditor').hidden = false;
+  $('#wsEditor').scrollIntoView({ behavior: 'smooth' });
+}
+$('#wsNew').addEventListener('click', () => openWsEditor(null));
+$('#wsCancel').addEventListener('click', () => ($('#wsEditor').hidden = true));
+$('#wsList').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ws-edit]');
+  if (b) openWsEditor(workspaces.find((w) => w.id === b.dataset.wsEdit));
+});
+$('#wsLogoFile').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const blob = await uploadToBlob(new File([file], `logo-${Date.now()}${file.name.match(/\.\w+$/)?.[0] || '.png'}`, { type: file.type }), () => {}, 'brand');
+    wsLogoUrl = blob.url;
+    const prev = $('#wsLogoPrev');
+    prev.src = URL.createObjectURL(file);
+    prev.hidden = false;
+    $('#wsLogoRemove').hidden = false;
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+$('#wsLogoRemove').addEventListener('click', () => {
+  wsLogoUrl = null;
+  $('#wsLogoPrev').hidden = true;
+  $('#wsLogoRemove').hidden = true;
+});
+$('#wsForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const brand = {
+    bg: f.bg.value,
+    accent: f.accent.value,
+    text: f.text.value,
+    about: f.about.value,
+    phone: f.phone.value,
+    website: f.website.value,
+    location: f.location.value,
+    tone: f.tone.value,
+    hashtags: f.hashtags.value,
+    watermark: { on: f.wmOn.checked, position: f.wmPosition.value, size: Number(f.wmSize.value) },
+  };
+  if (wsLogoUrl !== undefined) brand.logoUrl = wsLogoUrl;
+  const res = await apiFetch('/api/workspaces', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: wsEditing?.id, name: f.name.value, brand, channelIds: $$('#wsChannels input:checked').map((i) => i.value) }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(json.error || 'Could not save', true);
+  logoCache.delete(json.id);
+  $('#wsEditor').hidden = true;
+  toast(tr('Client save ചെയ്തു', 'Client saved'));
+  await loadStatus();
+  loadWorkspaces();
+});
+$('#wsDelete').addEventListener('click', async () => {
+  if (!wsEditing) return;
+  if (!confirm(tr(`${wsEditing.name} delete ചെയ്യട്ടേ? Channels-ഉം posts-ഉം അതുപോലെ ഉണ്ടാകും, client group മാത്രം പോകും.`, `Delete ${wsEditing.name}? Channels and posts stay; only the client group and its brand kit are removed.`))) return;
+  await apiFetch(`/api/workspaces/${encodeURIComponent(wsEditing.id)}/delete`, { method: 'POST' });
+  $('#wsEditor').hidden = true;
+  if (currentWs === wsEditing.id) currentWs = '';
+  await loadStatus();
+  loadWorkspaces();
+});
+
+// The client of the composer: the selected client, else the client of the first ticked channel.
+function composerWs() {
+  if (currentWs) return workspaces.find((w) => w.id === currentWs) || null;
+  for (const c of pickedChannels()) {
+    const w = workspaces.find((x) => x.id === c.workspaceId);
+    if (w) return w;
+  }
+  return null;
+}
+let wmFor = null;
+function updateWmCheck() {
+  const w = composerWs();
+  const box = $('#wmCheck');
+  box.hidden = !w?.brand.hasLogo;
+  if (w && wmFor !== w.id) document.querySelector('input[name=watermark]').checked = Boolean(w.brand.watermark?.on);
+  wmFor = w?.id || null;
+}
+
+// Logo image (cached) for drawing on canvases.
+const logoCache = new Map();
+async function wsLogo(w) {
+  if (!w?.brand.hasLogo) return null;
+  if (!logoCache.has(w.id)) {
+    logoCache.set(
+      w.id,
+      new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve({ img, wm: w.brand.watermark || {} });
+        img.onerror = () => resolve(null);
+        img.src = api(`/api/workspaces/${encodeURIComponent(w.id)}/logo`);
+      }),
+    );
+  }
+  return logoCache.get(w.id);
+}
+function drawLogo(ctx, W, H, img, wm = {}) {
+  const w = W * Math.min(0.5, Math.max(0.05, Number(wm.size) || 0.18));
+  const h = (w * img.height) / img.width;
+  const m = W * 0.04;
+  const pos = wm.position || 'br';
+  const x = pos.endsWith('l') ? m : W - w - m;
+  const y = pos.startsWith('t') ? m : H - h - m;
+  ctx.globalAlpha = Math.min(1, Math.max(0.1, Number(wm.opacity) || 0.9));
+  ctx.drawImage(img, x, y, w, h);
+  ctx.globalAlpha = 1;
+}
+
+// =====================================================================
+//  AI caption
+// =====================================================================
+async function previewDataUrl(file) {
+  const max = 1024;
+  let source;
+  if (isImage(file)) source = await createImageBitmap(file);
+  else {
+    // A frame from 1 second into the video.
+    source = await new Promise((resolve, reject) => {
+      const v = document.createElement('video');
+      v.muted = true;
+      v.preload = 'auto';
+      v.src = URL.createObjectURL(file);
+      v.onloadeddata = () => (v.currentTime = Math.min(1, (v.duration || 2) / 2));
+      v.onseeked = () => resolve(v);
+      v.onerror = () => reject(new Error('Could not read the video'));
+    });
+  }
+  const sw = source.videoWidth || source.width;
+  const sh = source.videoHeight || source.height;
+  const s = Math.min(1, max / Math.max(sw, sh));
+  const c = document.createElement('canvas');
+  c.width = Math.round(sw * s);
+  c.height = Math.round(sh * s);
+  c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
+  if (source.src) URL.revokeObjectURL(source.src);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+$('#aiCaption').addEventListener('click', async () => {
+  const btn = $('#aiCaption');
+  const w = composerWs();
+  btn.disabled = true;
+  btn.textContent = tr('✨ എഴുതുന്നു…', '✨ Writing…');
+  try {
+    const image = picked[0] ? await previewDataUrl(picked[0]).catch(() => null) : null;
+    const kind = isStory() ? 'story' : picked[0] && isVideo(picked[0]) && !photoMode() ? 'reel' : 'post';
+    const res = await apiFetch('/api/ai/caption', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image, workspaceId: w?.id, notes: caption.value, language: $('#aiLang').value, kind }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || 'AI caption failed');
+    const fc = document.querySelector('textarea[name=firstComment]');
+    if (fc && !fc.value.trim()) {
+      caption.value = json.caption;
+      fc.value = json.firstComment;
+    } else caption.value = `${json.caption}\n\n${json.hashtags.join(' ')}`;
+    caption.dispatchEvent(new Event('input'));
+    toast(tr('Caption റെഡി. വേണമെങ്കിൽ മാറ്റം വരുത്തൂ', 'Caption ready. Edit it if you like'));
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '✨ AI caption';
+  }
+});
+
+// =====================================================================
+//  Design a post / story from the brand kit (drawn in the browser)
+// =====================================================================
+let dPhotoBitmap = null;
+function openDesigner() {
+  const sel = $('#dClient');
+  sel.innerHTML = `<option value="">${tr('Client ഇല്ല (default style)', 'No client (default style)')}</option>` + workspaces.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
+  sel.value = composerWs()?.id || '';
+  const img = picked.find(isImage);
+  dPhotoBitmap = null;
+  $('#dPhotoNote').textContent = img ? tr(`Composer-ലെ photo ഉപയോഗിക്കുന്നു: ${img.name}`, `Using the composer photo: ${img.name}`) : '';
+  (img ? createImageBitmap(img) : Promise.resolve(null)).then((b) => {
+    dPhotoBitmap = b;
+    if (!b) $('#dLayout').value = 'text';
+    drawDesigns();
+  });
+  $('#designer').hidden = false;
+}
+$('#designOpen').addEventListener('click', openDesigner);
+$('#dCancel').addEventListener('click', () => ($('#designer').hidden = true));
+$('#dPhoto').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  dPhotoBitmap = await createImageBitmap(f);
+  $('#dPhotoNote').textContent = f.name;
+  if ($('#dLayout').value === 'text') $('#dLayout').value = 'hero';
+  drawDesigns();
+});
+['dClient', 'dLayout', 'dKicker', 'dHead', 'dAccent', 'dSub', 'dCta'].forEach((id) => $('#' + id).addEventListener('input', () => drawDesigns()));
+
+function wrapLines(ctx, text, maxW) {
+  const words = String(text || '').split(/\s+/).filter(Boolean);
+  const lines = [];
+  let cur = '';
+  for (const w of words) {
+    const t = cur ? `${cur} ${w}` : w;
+    if (ctx.measureText(t).width <= maxW || !cur) cur = t;
+    else {
+      lines.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+function coverDraw(ctx, img, x, y, w, h, focusY = 0.3) {
+  const s = Math.max(w / img.width, h / img.height);
+  const sw = w / s;
+  const sh = h / s;
+  ctx.drawImage(img, (img.width - sw) / 2, Math.max(0, Math.min(img.height - sh, (img.height - sh) * focusY)), sw, sh, x, y, w, h);
+}
+function spacedText(ctx, text, cx, y, spacing) {
+  const chars = [...text];
+  const total = chars.reduce((n, c) => n + ctx.measureText(c).width, 0) + spacing * (chars.length - 1);
+  let x = cx - total / 2;
+  ctx.textAlign = 'left';
+  for (const c of chars) {
+    ctx.fillText(c, x, y);
+    x += ctx.measureText(c).width + spacing;
+  }
+  ctx.textAlign = 'center';
+}
+
+async function drawDesign(canvas) {
+  const W = canvas.width;
+  const H = canvas.height;
+  const story = H > 1500;
+  const ctx = canvas.getContext('2d');
+  const w = workspaces.find((x) => x.id === $('#dClient').value);
+  const b = w?.brand || {};
+  const bg = b.bg || '#141110';
+  const accent = b.accent || '#c9a46b';
+  const ink = b.text || '#f6efe5';
+  const muted = 'rgba(255,255,255,0.62)';
+  const layout = dPhotoBitmap ? $('#dLayout').value : 'text';
+  const SERIF = 'Georgia, "Times New Roman", serif';
+  const SANS = '"Segoe UI", Roboto, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  let textTop;
+  if (layout === 'hero') {
+    const ph = story ? 1320 : 900;
+    coverDraw(ctx, dPhotoBitmap, 0, 0, W, ph);
+    let g = ctx.createLinearGradient(0, ph - 380, 0, ph);
+    g.addColorStop(0, bg + '00');
+    g.addColorStop(1, bg);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, ph - 380, W, 380);
+    g = ctx.createLinearGradient(0, 0, 0, 230);
+    g.addColorStop(0, bg + 'cc');
+    g.addColorStop(1, bg + '00');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, 230);
+    textTop = ph - (story ? 150 : 130);
+  } else if (layout === 'frame') {
+    const top = story ? 300 : 210;
+    const fh = story ? 840 : 620;
+    const fw = story ? 820 : 760;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect((W - fw) / 2, top, fw, fh, 36);
+    ctx.clip();
+    coverDraw(ctx, dPhotoBitmap, (W - fw) / 2, top, fw, fh);
+    ctx.restore();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect((W - fw) / 2 - 14, top - 14, fw + 28, fh + 28, 44);
+    ctx.stroke();
+    textTop = top + fh + (story ? 70 : 50);
+  } else {
+    textTop = story ? 620 : 380;
+  }
+
+  // Logo or name at the top.
+  const logo = await wsLogo(w);
+  if (logo) {
+    const lw = story ? 230 : 190;
+    const lh = (lw * logo.img.height) / logo.img.width;
+    ctx.drawImage(logo.img, (W - lw) / 2, story ? 70 : 46, lw, Math.min(lh, 120));
+  } else if (w) {
+    ctx.fillStyle = ink;
+    ctx.font = `600 ${story ? 44 : 38}px ${SANS}`;
+    spacedText(ctx, w.name.toUpperCase(), W / 2, story ? 80 : 56, 8);
+  }
+
+  let y = textTop;
+  const kicker = $('#dKicker').value.trim();
+  if (kicker) {
+    ctx.fillStyle = accent;
+    ctx.font = `700 ${story ? 27 : 24}px ${SANS}`;
+    spacedText(ctx, kicker.toUpperCase(), W / 2, y, 6);
+    y += story ? 62 : 52;
+  }
+  const hs = story ? 84 : 70;
+  ctx.font = `${hs}px ${SERIF}`;
+  ctx.fillStyle = ink;
+  for (const ln of wrapLines(ctx, $('#dHead').value, 940)) {
+    ctx.fillText(ln, W / 2, y);
+    y += hs * 1.15;
+  }
+  ctx.font = `italic ${hs}px ${SERIF}`;
+  ctx.fillStyle = accent;
+  for (const ln of wrapLines(ctx, $('#dAccent').value, 940)) {
+    ctx.fillText(ln, W / 2, y);
+    y += hs * 1.15;
+  }
+  const sub = $('#dSub').value.trim();
+  if (sub) {
+    y += 16;
+    ctx.font = `${story ? 34 : 30}px ${SANS}`;
+    ctx.fillStyle = muted;
+    for (const ln of wrapLines(ctx, sub, 900)) {
+      ctx.fillText(ln, W / 2, y);
+      y += story ? 46 : 40;
+    }
+  }
+
+  // Footer: button + contact.
+  const cta = $('#dCta').value.trim();
+  const contact = [b.phone, b.website].filter(Boolean).join('  ·  ');
+  if (story) {
+    if (cta) {
+      ctx.font = `700 40px ${SANS}`;
+      const tw = ctx.measureText(cta).width + 120;
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.roundRect((W - tw) / 2, H - 300, tw, 100, 50);
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cta, W / 2, H - 250);
+      ctx.textBaseline = 'top';
+    }
+    if (contact) {
+      ctx.font = `30px ${SANS}`;
+      ctx.fillStyle = muted;
+      ctx.fillText(contact, W / 2, H - 160);
+    }
+  } else {
+    ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(120, H - 120);
+    ctx.lineTo(W - 120, H - 120);
+    ctx.stroke();
+    if (cta) {
+      ctx.font = `700 30px ${SANS}`;
+      ctx.fillStyle = accent;
+      ctx.fillText(cta, W / 2, H - 96);
+    }
+    if (contact) {
+      ctx.font = `25px ${SANS}`;
+      ctx.fillStyle = muted;
+      ctx.fillText(contact, W / 2, H - 54);
+    }
+  }
+}
+let drawTimer = null;
+function drawDesigns() {
+  clearTimeout(drawTimer);
+  drawTimer = setTimeout(() => {
+    drawDesign($('#dPost'));
+    drawDesign($('#dStory'));
+  }, 60);
+}
+async function useDesign(asStory) {
+  await drawDesign($('#dPost'));
+  await drawDesign($('#dStory'));
+  const canvas = asStory ? $('#dStory') : $('#dPost');
+  const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.92));
+  const file = new File([blob], `design-${asStory ? 'story' : 'post'}-${Date.now()}.jpg`, { type: 'image/jpeg' });
+  addingMore = false;
+  picked = [file];
+  renderPicked();
+  if (asStory) {
+    typeRadio('story').checked = true;
+    setPhotoUi(true);
+  }
+  $('#designer').hidden = true;
+  if (!caption.value.trim()) {
+    caption.value = [$('#dHead').value, $('#dAccent').value].filter(Boolean).join(' ') + ($('#dSub').value ? `\n\n${$('#dSub').value}` : '');
+    caption.dispatchEvent(new Event('input'));
+  }
+  toast(tr('Design ചേർത്തു', 'Design added'));
+}
+$('#dUsePost').addEventListener('click', () => useDesign(false));
+$('#dUseStory').addEventListener('click', () => useDesign(true));
+
+// =====================================================================
+//  Evergreen: post a sent post again later
+// =====================================================================
+const canRecycle = (j) =>
+  j.status === 'posted' && j.type !== 'story' && Object.values(j.platforms || {}).some((t) => t.platform === 'instagram' && t.state === 'done' && t.postId && !t.deleted);
+let recycling = null;
+function openRecycle(id) {
+  recycling = id;
+  $('#recycler').hidden = false;
+}
+$('#rcCancel').addEventListener('click', () => ($('#recycler').hidden = true));
+$('#recycleForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = await apiFetch(`/api/jobs/${encodeURIComponent(recycling)}/recycle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ everyDays: Number($('#rcEvery').value), times: Number($('#rcTimes').value) }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(json.error || 'Could not schedule', true);
+  $('#recycler').hidden = true;
+  const first = json.created?.[0]?.scheduledAt;
+  toast(tr(`${json.created.length} തവണ schedule ചെയ്തു. ആദ്യം: ${new Date(first).toLocaleDateString()}`, `Scheduled ${json.created.length} time(s). First: ${new Date(first).toLocaleDateString()}`));
+  loadJobs();
 });
 
 async function loadIdeas() {
