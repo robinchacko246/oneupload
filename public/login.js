@@ -31,9 +31,13 @@ fetch('/api/auth-info')
       : inviteNeeded
         ? t('Team-ലെ ആളുകൾക്ക് owner തരുന്ന invite code വേണം.', 'New accounts need the invite code from the owner.')
         : '';
-    if (info.firstUser) {
+    // Links from the home page: /login.html?mode=register&plan=pro
+    const q = new URLSearchParams(location.search);
+    if (info.firstUser || q.get('mode') === 'register') {
       document.querySelector('input[name=authMode][value=register]').checked = true;
     }
+    const wanted = document.querySelector(`input[name=plan][value="${CSS.escape(q.get('plan') || '')}"]`);
+    if (wanted) wanted.checked = true;
     applyMode();
   })
   .catch(applyMode);

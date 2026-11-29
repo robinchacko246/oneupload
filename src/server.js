@@ -226,6 +226,7 @@ const OPEN_PATHS = new Set([
   '/api/cron',
   '/api/tick',
   '/api/auth-info',
+  '/home.html',
   '/manifest.webmanifest',
   '/sw.js',
   '/icon-192.png',
@@ -236,6 +237,8 @@ const OPEN_PATHS = new Set([
 // Everything below needs a logged-in user (req.userId).
 app.use((req, res, next) => {
   if (OPEN_PATHS.has(req.path) || req.path.startsWith('/b/')) return next();
+  // Visitors who are not logged in get the public home page at "/".
+  if (req.path === '/' && !sessionUserId(req) && !req.headers.authorization) return res.sendFile(path.join(config.paths.public, 'home.html'));
   (async () => {
     req.userId = sessionUserId(req) || (await basicAuthOwner(req));
     if (req.userId) {

@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>One Upload · Plan and post to Instagram, Facebook and YouTube from one place</title>
+  <meta name="description" content="One Upload is a social media scheduler made in Kerala. Plan, design and post to Instagram, Facebook and YouTube from one place, in Malayalam and English. 14-day free trial." />
+  <meta property="og:title" content="One Upload · Your social media workspace" />
+  <meta property="og:description" content="Plan, design and post to Instagram, Facebook and YouTube from one place. Made in Kerala. 14-day free trial." />
+  <meta name="theme-color" content="#0b1220" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=Baloo+Chettan+2:wght@700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --navy: #0b1220; --navy-2: #121a2c; --ink: #0b1220; --text: #5b6577; --line: #e6e8ef;
+      --bg: #ffffff; --soft: #f6f7fb; --orange: #f97316; --orange-2: #ea580c; --green: #22c55e;
+      --radius: 12px; --shadow: 0 18px 40px -18px rgba(11, 18, 32, .25);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; font: 16px/1.6 Inter, system-ui, sans-serif; color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; }
+    a { color: inherit; text-decoration: none; }
+    h1, h2, h3, h4 { font-family: Outfit, system-ui, sans-serif; color: var(--ink); margin: 0; letter-spacing: -0.03em; line-height: 1.08; }
+    .wrap { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+    .logo span, .btn { white-space: nowrap; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 22px; border-radius: var(--radius); font-weight: 600; border: 1px solid var(--line); background: #fff; color: var(--ink); transition: transform .15s ease, box-shadow .15s ease, background .15s; cursor: pointer; font-size: 15px; }
+    .btn:hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+    .btn.primary { background: var(--orange); border-color: var(--orange); color: #fff; box-shadow: 0 10px 24px -10px rgba(249, 115, 22, .7); }
+    .btn.primary:hover { background: var(--orange-2); }
+    .btn.dark { background: var(--navy); border-color: var(--navy); color: #fff; }
+    .kicker { display: inline-flex; align-items: center; gap: 8px; color: var(--orange); font: 700 13px/1 Outfit, sans-serif; letter-spacing: .12em; text-transform: uppercase; }
+    .hl { color: var(--orange); }
+    .muted { color: var(--text); }
+    .ml { font-family: 'Baloo Chettan 2', Outfit, sans-serif; }
+
+    /* announcement + nav */
+    .bar { background: var(--navy); color: #e5e7eb; font-size: 14px; text-align: center; padding: 9px 16px; }
+    .bar a { color: var(--orange); font-weight: 600; }
+    header.nav { position: sticky; top: 0; z-index: 20; background: rgba(255, 255, 255, .92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+    .nav .wrap { display: flex; align-items: center; gap: 28px; height: 72px; }
+    .logo { display: flex; align-items: center; gap: 10px; font: 700 21px Outfit, sans-serif; color: var(--ink); letter-spacing: -0.02em; }
+    .logo i { width: 38px; height: 38px; border-radius: 10px; background: var(--orange); display: grid; place-items: center; }
+    .logo i svg { width: 20px; height: 20px; }
+    .logo b { color: var(--orange); }
+    .nav nav { display: flex; gap: 26px; margin-left: auto; font-size: 15px; color: #39424f; }
+    .nav nav a:hover { color: var(--orange); }
+    .nav .acts { display: flex; gap: 10px; }
+    .nav .acts .btn { padding: 10px 16px; }
+    .menu-btn { display: none; margin-left: auto; background: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+
+    /* hero */
+    .hero { position: relative; overflow: hidden; padding: 84px 0 70px; text-align: center; background:
+      radial-gradient(800px 380px at 50% -10%, rgba(249, 115, 22, .10), transparent 70%),
+      linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 56px 56px,
+      linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 56px 56px; }
+    .hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,255,255,.4), #fff 92%); pointer-events: none; }
+    .hero > .wrap { position: relative; z-index: 2; }
+    .pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-size: 14px; color: #39424f; }
+    .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+    .hero h1 { font-size: clamp(42px, 7vw, 82px); margin: 22px auto 18px; max-width: 900px; }
+    .hero p.lead { font-size: clamp(17px, 2vw, 20px); max-width: 640px; margin: 0 auto 30px; }
+    .hero .ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .hero small { display: block; margin-top: 14px; font-size: 13px; }
+    .float { position: absolute; z-index: 1; width: 58px; height: 58px; border-radius: 16px; background: #fff; border: 1px solid var(--line); box-shadow: var(--shadow); display: grid; place-items: center; animation: bob 6s ease-in-out infinite; }
+    .float svg { width: 28px; height: 28px; }
+    .float.t { font-size: 26px; }
+    @keyframes bob { 50% { transform: translateY(-10px); } }
+
+    /* proof */
+    .proof { padding: 18px 0 40px; text-align: center; }
+    .proof h2 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; color: #39424f; }
+    .proof .names { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px 40px; margin-top: 18px; font: 700 20px Outfit, sans-serif; color: #9aa3b2; }
+
+    section.block { padding: 96px 0; }
+    section[id] { scroll-margin-top: 80px; }
+    section.soft { background: var(--soft); }
+    section.dark { background: var(--navy); color: #a9b3c4; }
+    section.dark h2, section.dark h3 { color: #fff; }
+    .head { max-width: 760px; margin-bottom: 48px; }
+    .head.center { text-align: center; margin-left: auto; margin-right: auto; }
+    .head h2 { font-size: clamp(34px, 4.6vw, 52px); margin: 12px 0 14px; }
+    .head p { font-size: 18px; margin: 0; }
+
+    /* core features */
+    .feature { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center; padding: 34px 0; }
+    .feature + .feature { border-top: 1px dashed var(--line); }
+    .feature.flip .copy { order: 2; }
+    .feature h3 { font-size: clamp(28px, 3.4vw, 38px); margin: 10px 0 14px; }
+    .feature ul { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 10px; }
+    .feature li { display: flex; gap: 10px; color: #39424f; }
+    .feature li::before { content: '→'; color: var(--orange); font-weight: 700; }
+    .shot { background: #fff; border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); padding: 18px; position: relative; overflow: hidden; }
+    .shot .top { display: flex; gap: 6px; margin-bottom: 14px; }
+    .shot .top i { width: 10px; height: 10px; border-radius: 50%; background: #e5e7eb; }
+
+    /* mock: queue */
+    .q { display: grid; gap: 10px; }
+    .qi { display: grid; grid-template-columns: 54px 46px 1fr auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+    .qi .tm { font: 700 15px Outfit, sans-serif; color: var(--ink); line-height: 1.1; }
+    .qi .tm small { display: block; font: 500 11px Inter; color: var(--text); }
+    .qi .th { width: 46px; height: 46px; border-radius: 9px; background: linear-gradient(135deg, #fdba74, #f97316); }
+    .qi .th.b { background: linear-gradient(135deg, #93c5fd, #6366f1); }
+    .qi .th.c { background: linear-gradient(135deg, #fde68a, #f59e0b); }
+    .qi b { color: var(--ink); font-size: 14px; display: block; }
+    .qi span { font-size: 12px; }
+    .chips { display: flex; gap: 4px; }
+    .chip { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; }
+    .chip svg { width: 14px; height: 14px; }
+    .st { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: #ede9fe; color: #6d28d9; }
+    /* mock: design */
+    .dz { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+    .card9 { aspect-ratio: 4/5; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; justify-content: flex-end; color: #fff; font: 700 15px/1.1 'Baloo Chettan 2', Outfit, sans-serif; position: relative; overflow: hidden; }
+    .card9 small { font: 600 9px Inter; letter-spacing: .1em; opacity: .85; margin-bottom: 4px; }
+    .card9 em { font-style: normal; color: #ffc21a; }
+    .card9.a { background: linear-gradient(180deg, rgba(10,15,36,.1), rgba(10,15,36,.95)), linear-gradient(135deg, #f97316, #7c2d12); }
+    .card9.b { background: #ffc21a; color: #1b2340; justify-content: flex-start; text-shadow: 2px 2px 0 #fff; }
+    .card9.b em { color: #fff; text-shadow: 2px 2px 0 #1b2340; }
+    .card9.c { background: #14100e; justify-content: center; text-align: center; }
+    .card9.c em { color: #cda86e; font-family: Georgia, serif; font-style: italic; font-weight: 400; }
+    .ai { margin-top: 12px; border: 1px dashed #fdba74; background: #fff7ed; border-radius: 12px; padding: 12px 14px; font-size: 13px; color: #7c2d12; }
+    .ai b { color: var(--orange-2); }
+    /* mock: automation */
+    .flow { display: grid; gap: 12px; }
+    .flow .row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+    .flow .row b { color: var(--ink); font-size: 14px; }
+    .flow .row small { display: block; font-size: 12px; }
+    .flow .arrow { text-align: center; color: var(--orange); font-weight: 700; }
+    .fest { display: flex; gap: 8px; flex-wrap: wrap; }
+    .fest span { padding: 6px 10px; border-radius: 999px; background: #fff7ed; color: #9a3412; font-size: 12px; font-weight: 600; }
+    /* mock: insights */
+    .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+    .tile { border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+    .tile b { display: block; font: 700 24px Outfit, sans-serif; color: var(--ink); }
+    .tile span { font-size: 12px; }
+    .bars { display: flex; align-items: flex-end; gap: 8px; height: 110px; padding: 10px 6px 0; border-top: 1px solid var(--line); }
+    .bars i { flex: 1; border-radius: 6px 6px 0 0; background: linear-gradient(180deg, #fb923c, #f97316); opacity: .9; }
+
+    /* more grid */
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    .mini { background: var(--navy-2); border: 1px solid rgba(255,255,255,.08); border-radius: 16px; padding: 22px; }
+    .mini .ic { width: 40px; height: 40px; border-radius: 10px; background: rgba(249, 115, 22, .15); display: grid; place-items: center; font-size: 20px; margin-bottom: 14px; }
+    .mini h3 { font-size: 18px; margin-bottom: 6px; letter-spacing: -0.01em; }
+    .mini p { margin: 0; font-size: 14px; line-height: 1.5; }
+
+    /* connect */
+    .connect { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .acct { display: flex; gap: 16px; align-items: center; padding: 22px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+    .acct .lg { width: 54px; height: 54px; border-radius: 14px; display: grid; place-items: center; flex: none; }
+    .acct .lg svg { width: 28px; height: 28px; }
+    .acct h3 { font-size: 20px; margin-bottom: 4px; }
+    .acct p { margin: 0; font-size: 14px; }
+
+    /* claude */
+    .claude { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: center; }
+    .chat { background: #fff; border: 1px solid var(--line); border-radius: 20px; padding: 20px; box-shadow: var(--shadow); display: grid; gap: 12px; font-size: 14px; }
+    .msg { padding: 12px 14px; border-radius: 14px; max-width: 88%; }
+    .msg.me { background: var(--navy); color: #fff; justify-self: end; border-bottom-right-radius: 4px; }
+    .msg.ai { background: var(--soft); color: #39424f; border-bottom-left-radius: 4px; }
+    .msg.ai b { color: var(--ink); }
+
+    /* steps */
+    .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; counter-reset: s; }
+    .step { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 26px; }
+    .step::before { counter-increment: s; content: counter(s); display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; background: var(--orange); color: #fff; font: 700 18px Outfit; margin-bottom: 16px; }
+    .step h3 { font-size: 20px; margin-bottom: 8px; }
+    .step p { margin: 0; font-size: 15px; }
+
+    /* pricing */
+    .prices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; align-items: stretch; }
+    .price { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 26px; display: flex; flex-direction: column; gap: 14px; }
+    .price.pop { border: 2px solid var(--orange); box-shadow: 0 24px 50px -24px rgba(249, 115, 22, .55); position: relative; }
+    .price.pop::before { content: 'Most popular'; position: absolute; top: -12px; left: 24px; background: var(--orange); color: #fff; font: 700 12px Outfit; padding: 4px 10px; border-radius: 999px; }
+    .price h3 { font-size: 20px; }
+    .price .amt { font: 800 40px/1 Outfit, sans-serif; color: var(--ink); letter-spacing: -0.03em; }
+    .price .amt small { font: 500 15px Inter; color: var(--text); letter-spacing: 0; }
+    .price ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; font-size: 14px; color: #39424f; flex: 1; }
+    .price li::before { content: '✓'; color: var(--green); font-weight: 700; margin-right: 8px; }
+    .price .btn { width: 100%; }
+    .extra { margin-top: 18px; text-align: center; font-size: 15px; }
+    .extra b { color: var(--ink); }
+
+    /* faq */
+    .faq { max-width: 820px; margin: 0 auto; display: grid; gap: 12px; }
+    .faq details { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 18px 22px; }
+    .faq summary { cursor: pointer; font: 600 18px Outfit, sans-serif; color: var(--ink); list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+    .faq summary::after { content: '+'; color: var(--orange); font-size: 24px; line-height: 1; }
+    .faq details[open] summary::after { content: '−'; }
+    .faq p { margin: 12px 0 0; }
+
+    /* final cta + footer */
+    .final { text-align: center; padding: 100px 0; background: radial-gradient(700px 320px at 50% 0%, rgba(249, 115, 22, .25), transparent 70%), var(--navy); }
+    .final h2 { color: #fff; font-size: clamp(36px, 5vw, 58px); margin: 14px auto 16px; max-width: 760px; }
+    .final p { color: #a9b3c4; font-size: 18px; margin: 0 auto 30px; max-width: 560px; }
+    footer { background: #070c17; color: #8a94a6; padding: 46px 0; font-size: 14px; }
+    footer .wrap { display: flex; flex-wrap: wrap; gap: 20px 40px; align-items: center; justify-content: space-between; }
+    footer nav { display: flex; flex-wrap: wrap; gap: 18px; }
+    footer a:hover { color: #fff; }
+    footer .logo { color: #fff; font-size: 18px; }
+
+    .reveal { opacity: 0; transform: translateY(18px); transition: opacity .6s ease, transform .6s ease; }
+    .reveal.in { opacity: 1; transform: none; }
+
+    @media (max-width: 960px) {
+      .nav nav, .nav .acts .ghost { display: none; }
+      .nav nav.open { display: flex; position: absolute; top: 72px; left: 0; right: 0; flex-direction: column; background: #fff; padding: 18px 24px; border-bottom: 1px solid var(--line); gap: 14px; }
+      .menu-btn { display: block; }
+      .nav .acts { margin-left: 0; }
+      .feature, .claude { grid-template-columns: 1fr; gap: 28px; }
+      .feature.flip .copy { order: 0; }
+      .grid { grid-template-columns: repeat(2, 1fr); }
+      .connect, .steps { grid-template-columns: 1fr; }
+      .prices { grid-template-columns: repeat(2, 1fr); }
+      .float { display: none; }
+      section.block { padding: 70px 0; }
+    }
+    @media (max-width: 560px) {
+      .nav .wrap { gap: 10px; }
+      .qi { grid-template-columns: 50px 40px 1fr; }
+      .qi .th { width: 40px; height: 40px; }
+      .qi .chips, .qi .st { display: none; }
+      .logo { font-size: 18px; }
+      .logo i { width: 32px; height: 32px; }
+      .grid, .prices { grid-template-columns: 1fr; }
+      .nav .acts .primary { padding: 9px 12px; font-size: 14px; }
+      .bar { font-size: 13px; }
+      .dz { grid-template-columns: 1fr 1fr; }
+      .dz .card9.c { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) { .float { animation: none; } .reveal { opacity: 1; transform: none; transition: none; } }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-ig" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="#fff" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="none" stroke="#fff" stroke-width="2"/><circle cx="17.3" cy="6.7" r="1.2" fill="#fff"/></symbol>
+    <symbol id="i-fb" viewBox="0 0 24 24"><path fill="#fff" d="M13.4 21v-7.6h2.6l.4-3h-3V8.5c0-.9.3-1.5 1.5-1.5h1.6V4.3c-.3 0-1.2-.1-2.3-.1-2.3 0-3.8 1.4-3.8 3.9v2.3H7.8v3h2.6V21z"/></symbol>
+    <symbol id="i-yt" viewBox="0 0 24 24"><path fill="#fff" d="M9.6 8.4v7.2l6.3-3.6z"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <div class="bar">New: Kerala festival calendar with ready Malayalam designs for Christmas, Vishu, Onam and more. <a href="/login.html?mode=register&amp;plan=trial">Try it free →</a></div>
+
+  <header class="nav">
+    <div class="wrap">
+      <a class="logo" href="/"><i><svg><use href="#i-up"/></svg></i><span>One <b>Upload</b></span></a>
+      <nav id="menu">
+        <a href="#features">Features</a>
+        <a href="#how">How it works</a>
+        <a href="#pricing">Pricing</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <div class="acts">
+        <a class="btn ghost" href="/login.html">Log in</a>
+        <a class="btn primary" href="/login.html?mode=register&amp;plan=trial">Start free trial</a>
+      </div>
+      <button class="menu-btn" id="menuBtn" aria-label="Menu">☰</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="float" style="left:7%;top:18%;background:linear-gradient(135deg,#f58529,#dd2a7b,#8134af)"><svg><use href="#i-ig"/></svg></div>
+      <div class="float" style="left:14%;top:56%;background:#1877f2;animation-delay:-2s"><svg><use href="#i-fb"/></svg></div>
+      <div class="float" style="left:5%;top:80%;background:#ff0000;animation-delay:-4s"><svg><use href="#i-yt"/></svg></div>
+      <div class="float t" style="right:8%;top:16%;animation-delay:-1s">📅</div>
+      <div class="float t" style="right:15%;top:50%;animation-delay:-3s">✨</div>
+      <div class="float t" style="right:6%;top:78%;animation-delay:-5s">🎉</div>
+      <div class="float t" style="left:22%;top:8%;animation-delay:-2.5s">📊</div>
+      <div class="float t" style="right:24%;top:8%;animation-delay:-4.5s">🔔</div>
+      <div class="wrap">
+        <span class="pill"><i></i>Made in Kerala · Malayalam + English</span>
+        <h1>Post everywhere.<br /><span class="hl">Upload once.</span></h1>
+        <p class="lead">Plan, design and publish to Instagram, Facebook and YouTube from one place. Reels, posts, carousels and stories, scheduled for the right time, for every business you manage.</p>
+        <div class="ctas">
+          <a class="btn primary" href="/login.html?mode=register&amp;plan=trial">Start 14-day free trial →</a>
+          <a class="btn" href="#pricing">See plans from ₹499</a>
+        </div>
+        <small>No card needed · 5 channels free for 14 days</small>
+      </div>
+    </section>
+
+    <section class="proof">
+      <div class="wrap">
+        <h2>Businesses in Kerala posting with One Upload</h2>
+        <div class="names"><span>Elan Glam</span><span>CLEANX</span><span>Exploring Kerala</span><span>Exploring Media Labs</span></div>
+      </div>
+    </section>
+
+    <section class="block" id="features">
+      <div class="wrap">
+        <div class="head reveal">
+          <span class="kicker">● Core features</span>
+          <h2>Everything for your social media, <span class="hl">in one tab.</span></h2>
+          <p>Stop logging in and out of three apps. Make the post once, pick the channels, choose the time.</p>
+        </div>
+
+        <div class="feature reveal">
+          <div class="copy">
+            <span class="kicker">Publish</span>
+            <h3>Schedule a month of posts in one sitting.</h3>
+            <p>One upload goes to Instagram, Facebook and YouTube together: Reels, Shorts, photos, carousels and Stories.</p>
+            <ul>
+              <li>Queue with your usual posting times, or pick any date</li>
+              <li>Calendar view of every client</li>
+              <li>First comment, location tag and Reel cover</li>
+              <li>Failed posts retry by themselves</li>
+            </ul>
+          </div>
+          <div class="shot" aria-hidden="true">
+            <div class="top"><i></i><i></i><i></i></div>
+            <div class="q">
+              <div class="qi"><div class="tm">7:00 PM<small>Today</small></div><div class="th"></div><div><b>Bridal season 2027 ✨</b><span>Photo · Instagram + Facebook</span></div><div class="chips"><span class="chip" style="background:linear-gradient(135deg,#f58529,#dd2a7b)"><svg><use href="#i-ig"/></svg></span><span class="chip" style="background:#1877f2"><svg><use href="#i-fb"/></svg></span></div></div>
+              <div class="qi"><div class="tm">6:00 PM<small>Tomorrow</small></div><div class="th b"></div><div><b>Hidden waterfall near Munnar</b><span>Reel → YouTube Short</span></div><div class="chips"><span class="chip" style="background:#ff0000"><svg><use href="#i-yt"/></svg></span></div></div>
+              <div class="qi"><div class="tm">9:00 AM<small>Dec 25</small></div><div class="th c"></div><div><b>ക്രിസ്മസ് ആശംസകൾ 🎄</b><span>Story · Instagram + Facebook</span></div><span class="st">Scheduled</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="feature flip reveal">
+          <div class="copy">
+            <span class="kicker">Create</span>
+            <h3>Designs and captions, <span class="hl">ready in minutes.</span></h3>
+            <p>18 templates for posts and stories in your client's colours and logo, with Malayalam fonts. AI writes the caption and hashtags from the photo.</p>
+            <ul>
+              <li>Poster, festive sticker, offer badge, quote, tip card and more</li>
+              <li>Malayalam + English captions that sound local</li>
+              <li>Client logo on every photo and video</li>
+              <li>Brand kit per client: colours, logo, phone, tone</li>
+            </ul>
+          </div>
+          <div class="shot" aria-hidden="true">
+            <div class="top"><i></i><i></i><i></i></div>
+            <div class="dz">
+              <div class="card9 a"><small>CUSTOM STITCHING</small>Custom Stitching ലൂടെ <em>ഇനി നിങ്ങളും തിളങ്ങും.</em></div>
+              <div class="card9 b">ഓണം ഓഫർ <em>20% OFF</em></div>
+              <div class="card9 c"><small>BRIDAL SEASON</small>Your dream look, <em>booked early.</em></div>
+            </div>
+            <div class="ai">✨ <b>AI caption:</b> “ഈ ഡിസംബറിൽ നിങ്ങളുടെ കല്യാണ ലുക്ക് ഇപ്പോഴേ ബുക്ക് ചെയ്യൂ 👰 DM ചെയ്യൂ അല്ലെങ്കിൽ വിളിക്കൂ…”</div>
+          </div>
+        </div>
+
+        <div class="feature reveal">
+          <div class="copy">
+            <span class="kicker">Automate</span>
+            <h3>Let the repeat work run on its own.</h3>
+            <p>Every new Instagram Reel can go to YouTube Shorts the next day. Festivals show up in your calendar with a design ready to post.</p>
+            <ul>
+              <li>Reels → YouTube Shorts / Facebook, automatically</li>
+              <li>Kerala festival calendar: Onam, Vishu, Christmas, Eid, Diwali…</li>
+              <li>Recycle your best posts every few months</li>
+              <li>Email and phone alerts if anything fails</li>
+            </ul>
+          </div>
+          <div class="shot" aria-hidden="true">
+            <div class="top"><i></i><i></i><i></i></div>
+            <div class="flow">
+              <div class="row"><span class="chip" style="width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#f58529,#dd2a7b)"><svg style="width:18px;height:18px"><use href="#i-ig"/></svg></span><div><b>New Reel on @exploring_kerala</b><small>Checked every 30 minutes</small></div></div>
+              <div class="arrow">↓ next day, 6:00 PM</div>
+              <div class="row"><span class="chip" style="width:34px;height:34px;border-radius:9px;background:#ff0000"><svg style="width:18px;height:18px"><use href="#i-yt"/></svg></span><div><b>Posted as a YouTube Short</b><small>Title from the caption · #shorts</small></div></div>
+              <div class="fest"><span>🎄 Christmas · Dec 25</span><span>🎆 New Year · Jan 1</span><span>🌼 Vishu · Apr 14</span><span>🌸 Onam</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="feature flip reveal">
+          <div class="copy">
+            <span class="kicker">Insights</span>
+            <h3>Show every client what their month achieved.</h3>
+            <p>Views, likes and comments for each post, and a one-page monthly report per client you can save as PDF and send on WhatsApp.</p>
+            <ul>
+              <li>Per-post numbers across all channels</li>
+              <li>Monthly client report with top posts</li>
+              <li>Link in bio page with WhatsApp and call buttons</li>
+            </ul>
+          </div>
+          <div class="shot" aria-hidden="true">
+            <div class="top"><i></i><i></i><i></i></div>
+            <div class="tiles"><div class="tile"><b>48</b><span>posts this month</span></div><div class="tile"><b>12.4k</b><span>views</span></div><div class="tile"><b>1,180</b><span>likes</span></div></div>
+            <div class="bars"><i style="height:35%"></i><i style="height:55%"></i><i style="height:42%"></i><i style="height:70%"></i><i style="height:62%"></i><i style="height:88%"></i><i style="height:76%"></i></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block dark">
+      <div class="wrap">
+        <div class="head center reveal">
+          <span class="kicker">● And so much more</span>
+          <h2>Built for agencies and busy owners.</h2>
+          <p>Small things that save you an hour every day.</p>
+        </div>
+        <div class="grid reveal">
+          <div class="mini"><div class="ic">🗂</div><h3>Client workspaces</h3><p>Each client's channels, posts and brand kit kept apart. Switch with one click.</p></div>
+          <div class="mini"><div class="ic">👥</div><h3>Team roles</h3><p>Staff make drafts; you or an admin approve and publish.</p></div>
+          <div class="mini"><div class="ic">📱</div><h3>Phone app</h3><p>Install on your home screen and get a notification when something needs you.</p></div>
+          <div class="mini"><div class="ic">🤖</div><h3>AI assistant</h3><p>Ask Claude to schedule posts for you, in plain words.</p></div>
+          <div class="mini"><div class="ic">🔗</div><h3>Link in bio</h3><p>A page with WhatsApp, call and your latest posts for every client.</p></div>
+          <div class="mini"><div class="ic">📍</div><h3>Location tags</h3><p>Tag your shop's location on Instagram and Facebook posts.</p></div>
+          <div class="mini"><div class="ic">🎞</div><h3>Reel cover picker</h3><p>Choose the exact frame people see before they tap.</p></div>
+          <div class="mini"><div class="ic">♻️</div><h3>Evergreen posts</h3><p>Post your best performers again every 30, 60 or 90 days.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap">
+        <div class="head center reveal">
+          <span class="kicker">● Connect your accounts</span>
+          <h2>Works with the channels your customers use.</h2>
+          <p>Official Meta and Google logins. Your passwords never touch One Upload.</p>
+        </div>
+        <div class="connect reveal">
+          <div class="acct"><div class="lg" style="background:linear-gradient(135deg,#f58529,#dd2a7b,#8134af)"><svg><use href="#i-ig"/></svg></div><div><h3>Instagram</h3><p>Reels, posts, carousels, Stories, first comment, location.</p></div></div>
+          <div class="acct"><div class="lg" style="background:#1877f2"><svg><use href="#i-fb"/></svg></div><div><h3>Facebook Pages</h3><p>Reels, videos, photos, multi-photo posts and Stories.</p></div></div>
+          <div class="acct"><div class="lg" style="background:#ff0000"><svg><use href="#i-yt"/></svg></div><div><h3>YouTube</h3><p>Shorts and videos with title, tags, playlist and cover.</p></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block soft">
+      <div class="wrap claude">
+        <div class="reveal">
+          <span class="kicker">● Plan from your AI assistant</span>
+          <h2 style="font-size:clamp(32px,4.2vw,46px);margin:12px 0 14px">Just tell Claude what to post.</h2>
+          <p style="font-size:18px;margin:0 0 22px">Connect One Upload to Claude once. Then ask in your own words and it schedules the post, checks your queue or reads your numbers.</p>
+          <a class="btn dark" href="/login.html?mode=register&amp;plan=trial">Try it with the free trial</a>
+        </div>
+        <div class="chat reveal" aria-hidden="true">
+          <div class="msg me">Schedule this reel on Elan Glam's Instagram and Facebook tomorrow at 7 pm</div>
+          <div class="msg ai">Done ✅ <b>Scheduled for tomorrow, 7:00 PM</b> on @elanglamsalon and Elan Glam Premium Family Salon. It will post automatically.</div>
+          <div class="msg me">How did last week's posts do?</div>
+          <div class="msg ai">Your top post was <b>“Bridal season 2027”</b> with 2,140 views and 96 likes on Instagram.</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="how">
+      <div class="wrap">
+        <div class="head center reveal">
+          <span class="kicker">● How it works</span>
+          <h2>Up and running in 10 minutes.</h2>
+        </div>
+        <div class="steps reveal">
+          <div class="step"><h3>Connect your channels</h3><p>Log in with Facebook and Google. Pick the Instagram accounts, Pages and YouTube channels to add.</p></div>
+          <div class="step"><h3>Make your posts</h3><p>Upload a video or photos, or design one from a template. Let AI write the caption.</p></div>
+          <div class="step"><h3>Schedule and relax</h3><p>Pick the time or add to the queue. One Upload posts it everywhere and tells you if anything goes wrong.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block soft" id="pricing">
+      <div class="wrap">
+        <div class="head center reveal">
+          <span class="kicker">● Pricing</span>
+          <h2>Simple plans in rupees.</h2>
+          <p>Start free for 14 days. Every plan has every feature; you only choose how many channels.</p>
+        </div>
+        <div class="prices reveal">
+          <div class="price"><h3>Free trial</h3><div class="amt">₹0<small> / 14 days</small></div><ul><li>5 channels</li><li>All features</li><li>No card needed</li></ul><a class="btn" href="/login.html?mode=register&amp;plan=trial">Start free trial</a></div>
+          <div class="price"><h3>Starter</h3><div class="amt">₹499<small> / month</small></div><ul><li>5 channels</li><li>All features</li><li>For one business</li></ul><a class="btn" href="/login.html?mode=register&amp;plan=starter">Choose Starter</a></div>
+          <div class="price pop"><h3>Pro</h3><div class="amt">₹999<small> / month</small></div><ul><li>15 channels</li><li>All features</li><li>For small agencies with a few clients</li></ul><a class="btn primary" href="/login.html?mode=register&amp;plan=pro">Choose Pro</a></div>
+          <div class="price"><h3>Agency</h3><div class="amt">₹2,499<small> / month</small></div><ul><li>50 channels</li><li>All features</li><li>For agencies with many clients</li></ul><a class="btn" href="/login.html?mode=register&amp;plan=agency">Choose Agency</a></div>
+        </div>
+        <p class="extra reveal">Need a few more? <b>Add any channel for ₹120/month</b>, whenever you need it.</p>
+      </div>
+    </section>
+
+    <section class="block" id="faq">
+      <div class="wrap">
+        <div class="head center reveal">
+          <span class="kicker">● FAQ</span>
+          <h2>Questions people ask.</h2>
+        </div>
+        <div class="faq reveal">
+          <details><summary>Is it safe to connect my Instagram and Facebook?</summary><p>Yes. You log in through Meta's and Google's own login pages and choose what to allow. One Upload never sees your passwords, and you can disconnect any channel at any time.</p></details>
+          <details><summary>Which kinds of posts can I schedule?</summary><p>Instagram Reels, photos, carousels and Stories; Facebook Reels, videos, photos and Stories; YouTube Shorts and videos. One upload can go to all of them at once.</p></details>
+          <details><summary>Can I write in Malayalam?</summary><p>Yes. Captions, designs and the app itself work in Malayalam and English. AI captions can be Malayalam, English or a mix.</p></details>
+          <details><summary>What happens after the 14-day trial?</summary><p>Pick any plan to keep posting. Nothing is charged during the trial and no card is needed to start.</p></details>
+          <details><summary>What if I need more channels than my plan has?</summary><p>Add a channel for ₹120 a month at any time. You pay ₹120 for the current month, and from the next bill it is part of your monthly charge. Remove it whenever you like.</p></details>
+          <details><summary>I run an agency. Can I manage many clients?</summary><p>Yes. Each client gets a workspace with their own channels and brand kit, your staff can join as editors, and you can send each client a monthly report.</p></details>
+        </div>
+      </div>
+    </section>
+
+    <section class="final">
+      <div class="wrap">
+        <span class="kicker">● Start today</span>
+        <h2>Spend less time posting, <span class="hl">more time on your business.</span></h2>
+        <p>Try every feature free for 14 days. No card needed.</p>
+        <a class="btn primary" href="/login.html?mode=register&amp;plan=trial">Start your free trial →</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <a class="logo" href="/"><i><svg><use href="#i-up"/></svg></i>One Upload</a>
+      <nav>
+        <a href="#features">Features</a>
+        <a href="#pricing">Pricing</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/terms.html">Terms</a>
+        <a href="/data-deletion.html">Data deletion</a>
+        <a href="https://www.exploringmedialabs.com/" rel="noopener">Exploring Media Labs</a>
+      </nav>
+      <span>© 2026 One Upload · Made in Kothamangalam, Kerala</span>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById('menuBtn').addEventListener('click', () => document.getElementById('menu').classList.toggle('open'));
+    document.querySelectorAll('#menu a').forEach((a) => a.addEventListener('click', () => document.getElementById('menu').classList.remove('open')));
+    const io = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && (e.target.classList.add('in'), io.unobserve(e.target))), { threshold: 0.12 });
+    document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
+  </script>
+</body>
+</html>
