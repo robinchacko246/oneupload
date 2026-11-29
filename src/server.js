@@ -1135,7 +1135,7 @@ app.get(
   asyncRoute(async (req, res) => {
     const page = await ownInstagramPage(req.userId, req.params.id);
     const days = Math.min(365, Math.max(1, Number(req.query.days) || 60));
-    res.json(await instagramRecentMedia(page, { days }));
+    res.json(await instagramRecentMedia(page, { days, withUrl: req.query.url === '1' }));
   }),
 );
 
