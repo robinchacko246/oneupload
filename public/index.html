@@ -6,6 +6,10 @@
   <meta name="theme-color" content="#0a0a12" />
   <title>One Upload · YouTube + Instagram</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+Malayalam:wght@400;600&family=Baloo+Chettan+2:wght@500;700;800&family=Anek+Malayalam:wdth,wght@75..125,500..800&family=Manjari:wght@400;700&family=Noto+Serif+Malayalam:wght@400;700&family=Poppins:ital,wght@0,400;0,600;0,700;0,800;1,700&family=Chilanka&display=swap" rel="stylesheet" />
@@ -47,6 +51,9 @@
       <a href="#bio" data-view="bio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Link in bio
       </a>
+      <a href="#plan" data-view="plan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>Plan
+      </a>
       <a href="#analytics" data-view="analytics">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Insights
       </a>
@@ -79,6 +86,7 @@
   </header>
 
   <div class="banner-wrap"><div id="banner" class="banner" hidden></div></div>
+  <div class="banner-wrap"><div id="teamBar" class="banner team-bar" hidden><span id="teamText"></span> <button type="button" class="btn small ghost" id="teamLeave" data-en="Leave team">Team വിടുക</button></div></div>
   <div class="banner-wrap"><div id="failBar" class="banner error fail-bar" hidden><span id="failText"></span> <a href="#posted" id="failOpen">Open Sent →</a> <button type="button" class="icon-btn" id="failClose" title="Hide">✕</button></div></div>
 
   <main class="app view" data-view="create">
@@ -258,6 +266,11 @@
   <!-- QUEUE -->
   <main class="page view" data-view="queue" hidden>
     <section class="card">
+      <div class="card-title"><h2 data-en="Festivals & special days">ഉത്സവങ്ങൾ · പ്രത്യേക ദിവസങ്ങൾ</h2><button class="btn small" id="evAdd" type="button" data-en="＋ Add your own day">＋ സ്വന്തം ദിവസം</button></div>
+      <p class="muted" data-en="Coming up in the next 60 days. “Create post” opens a ready design scheduled for that day.">അടുത്ത 60 ദിവസത്തിൽ വരുന്നവ. “Create post” അമർത്തിയാൽ ആ ദിവസത്തേക്ക് design റെഡിയാകും.</p>
+      <div id="festList" class="fest-list"></div>
+    </section>
+    <section class="card">
       <div class="card-title"><h2>Queue times</h2><span class="ml" data-en="for “Queue” posts">“Queue” posts-ന്</span></div>
       <p class="muted" data-en="Posts added with “Queue” go to the next free time below (every day).">“Queue” തിരഞ്ഞെടുത്ത posts താഴെയുള്ള സമയങ്ങളിൽ അടുത്ത ഒഴിവുള്ളതിൽ പോകും (എല്ലാ ദിവസവും).</p>
       <form id="slotForm" class="slot-form">
@@ -317,6 +330,16 @@
         <button class="btn" type="submit">💡 Save idea</button>
       </form>
       <div id="ideaList" class="ideas"></div>
+    </section>
+  </main>
+
+  <!-- PLAN & BILLING -->
+  <main class="page view" data-view="plan" hidden>
+    <section class="card">
+      <div class="card-title"><h2>Plan</h2><span class="ml" id="planNow"></span></div>
+      <p class="muted" id="planNote"></p>
+      <div id="planList" class="plan-list"></div>
+      <div class="actions" id="planActions"></div>
     </section>
   </main>
 
@@ -402,6 +425,15 @@
       <p class="muted small-note" id="statsNote"></p>
       <div id="statRows" class="stat-rows"></div>
     </section>
+    <section class="card">
+      <div class="card-title"><h2 data-en="Monthly client report">Monthly client report</h2></div>
+      <p class="muted" data-en="A one-page report of a client's month (posts, likes, comments, views, top posts). It opens in a new tab: use Print → Save as PDF.">ഒരു client-ന്റെ ഒരു മാസത്തെ report (posts, likes, comments, views, top posts). പുതിയ tab-ൽ തുറക്കും: Print → Save as PDF.</p>
+      <div class="bio-two">
+        <label class="group"><span class="label">Client</span><select class="text" id="repClient"></select></label>
+        <label class="group"><span class="label" data-en="Month">മാസം</span><select class="text" id="repMonth"></select></label>
+      </div>
+      <button class="btn-primary" style="width:auto;padding:12px 22px" id="repMake" type="button" data-en="📄 Make report">📄 Report ഉണ്ടാക്കൂ</button>
+    </section>
   </main>
 
   <!-- CHANNELS -->
@@ -422,6 +454,25 @@
           <b>Facebook Page</b><small>Facebook login</small>
         </a>
       </div>
+    </section>
+    <section class="card">
+      <div class="card-title"><h2 data-en="Phone app">Phone app</h2><span class="ml" data-en="install · notifications">install · notifications</span></div>
+      <p class="muted" data-en="Install One Upload on your phone's home screen and get a notification when a post fails or a login stops working. On iPhone: Share → Add to Home Screen first, then open it from there.">One Upload phone home screen-ൽ install ചെയ്യാം. Post fail ആയാലോ login പോയാലോ notification വരും. iPhone-ൽ: Share → Add to Home Screen ചെയ്ത് അവിടെ നിന്ന് തുറന്ന ശേഷം notifications ഓണാക്കൂ.</p>
+      <div class="actions" style="justify-content:flex-start">
+        <button type="button" class="btn" id="appInstall" hidden data-en="📲 Install app">📲 App install ചെയ്യൂ</button>
+        <button type="button" class="btn" id="pushOn" data-en="🔔 Turn on notifications">🔔 Notifications ഓണാക്കൂ</button>
+        <button type="button" class="btn ghost" id="pushTest" hidden data-en="Send test">Test അയക്കൂ</button>
+      </div>
+      <small class="muted" id="pushState"></small>
+    </section>
+    <section class="card" id="teamCard">
+      <div class="card-title"><h2>Team</h2><span class="ml" data-en="staff who help you">സഹായിക്കുന്ന staff</span></div>
+      <p class="muted" data-en="Editors can make drafts (with AI captions and designs); you or an admin publish them. Admins can do everything except team and plan.">Editors-ന് drafts ഉണ്ടാക്കാം (AI caption, design ഉൾപ്പെടെ); നിങ്ങളോ admin-ഓ ആണ് publish ചെയ്യുക. Admins-ന് team, plan ഒഴികെ എല്ലാം ചെയ്യാം.</p>
+      <div class="bio-two">
+        <select class="text" id="invRole"><option value="editor">Editor (drafts only)</option><option value="admin">Admin</option></select>
+        <button type="button" class="btn" id="invMake" data-en="Create invite link">Invite link ഉണ്ടാക്കൂ</button>
+      </div>
+      <div id="teamList" class="bio-list"></div>
     </section>
     <section class="card">
       <div class="card-title"><h2>Email alerts</h2><span class="ml" data-en="post failed · login stopped">post fail · login പോയി</span></div>

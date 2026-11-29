@@ -52,6 +52,7 @@ const params = new URLSearchParams(location.search);
 if (params.get('error')) showBanner(params.get('error'), true);
 else if (params.get('connected')) showBanner(`${params.get('connected')} connected ✓`);
 const pendingPick = params.get('pick');
+const pendingJoin = params.get('join');
 if (params.size) history.replaceState(null, '', `/${location.hash}`);
 
 $('#logout').addEventListener('click', async () => {
@@ -98,6 +99,7 @@ const channelLabel = (c) => (c.platform === 'instagram' ? `@${c.username || c.na
 async function loadStatus() {
   const s = await apiFetch('/api/status').then((r) => r.json());
   status = s;
+  applyRole(s.me || { role: 'owner' });
   allChannels = s.channels || [];
   applyWs();
   if (s.storageWarning) showBanner(s.storageWarning, true);
@@ -1314,8 +1316,10 @@ function renderCalendar() {
       key === todayKey ? 'today' : '',
       key === calSelected ? 'sel' : '',
     ].join(' ');
+    const fests = festivalsOn(d);
     html += `<button class="${cls}" data-day="${key}">
       <span class="n">${d.getDate()}</span>
+      ${fests.map((f) => `<span class="fest-chip" title="${esc(f.en)}${f.approx ? ' (date may vary)' : ''}">🎉 ${esc(f.en)}</span>`).join('')}
       ${list
         .slice(0, 3)
         .map((ev) => `<span class="ev"><i class="dotc ${ev.kind}"></i><span>${esc(fmtTime(ev.iso))} ${esc(titleOf(ev.j))}</span></span>`)
@@ -1327,7 +1331,10 @@ function renderCalendar() {
 
   const sel = events.get(calSelected) || [];
   const [y, m, dd] = calSelected.split('-').map(Number);
-  $('#calDay').innerHTML = `<h4>${esc(dayLabel(new Date(y, m - 1, dd)))}</h4>${
+  const dayFests = festivalsOn(new Date(y, m - 1, dd));
+  $('#calDay').innerHTML = `<h4>${esc(dayLabel(new Date(y, m - 1, dd)))}</h4>${dayFests
+    .map((f) => `<div class="fest-row"><span>🎉 <b>${esc(f.en)}</b> · ${esc(f.ml)}${f.approx ? ` <small class="muted">(${tr('തീയതി മാറാം', 'date may vary')})</small>` : ''}</span><button class="btn small" data-fest="${esc(f.key)}">🎨 Create post</button></div>`)
+    .join('')}${
     sel.length
       ? sel
           .map(({ j, kind }) =>
@@ -1344,6 +1351,10 @@ function renderCalendar() {
       : `<div class="empty" style="padding:12px">${tr('ഈ ദിവസം posts ഇല്ല', 'No posts on this day')}</div>`
   }`;
 }
+$('#calDay').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-fest]');
+  if (b) festivalPost(b.dataset.fest);
+});
 $('#calGrid').addEventListener('click', (e) => {
   const cell = e.target.closest('[data-day]');
   if (!cell) return;
@@ -2720,7 +2731,7 @@ function openDesigner() {
   Promise.all([imgs[0] ? createImageBitmap(imgs[0]) : null, imgs[1] ? createImageBitmap(imgs[1]) : null]).then(([a, b]) => {
     dPhotoBitmap = a;
     dPhoto2Bitmap = b;
-    if (!a && dTemplate !== 'quote' && dTemplate !== 'tip') dTemplate = 'text';
+    if (!a && !['quote', 'tip', 'text', 'bigtype'].includes(dTemplate)) dTemplate = 'text';
     renderTemplateGrid();
     drawDesigns();
   });
@@ -2922,6 +2933,483 @@ $('#alertTest').addEventListener('click', async () => {
   const res = await apiFetch('/api/settings/notify/test', { method: 'POST' });
   const json = await res.json().catch(() => ({}));
   toast(res.ok ? tr('Test email അയച്ചു. Inbox നോക്കൂ', 'Test email sent. Check your inbox') : json.error || 'Could not send', !res.ok);
+});
+
+// =====================================================================
+//  Festivals & special days
+// =====================================================================
+// [MM-DD, English, Malayalam greeting, English greeting]
+const FIXED_DAYS = [
+  ['01-01', 'New Year', 'പുതുവത്സരാശംസകൾ', 'Happy New Year'],
+  ['01-26', 'Republic Day', 'റിപ്പബ്ലിക് ദിനാശംസകൾ', 'Happy Republic Day'],
+  ['02-14', "Valentine's Day", 'പ്രണയദിനാശംസകൾ', "Happy Valentine's Day"],
+  ['03-08', "Women's Day", 'വനിതാദിനാശംസകൾ', "Happy Women's Day"],
+  ['05-01', 'May Day', 'മെയ്ദിനാശംസകൾ', 'Happy May Day'],
+  ['06-05', 'Environment Day', 'പരിസ്ഥിതി ദിനാശംസകൾ', 'World Environment Day'],
+  ['06-21', 'Yoga Day', 'യോഗ ദിനാശംസകൾ', 'International Yoga Day'],
+  ['07-01', "Doctors' Day", 'ഡോക്ടേഴ്സ് ദിനാശംസകൾ', "Happy Doctors' Day"],
+  ['08-15', 'Independence Day', 'സ്വാതന്ത്ര്യദിനാശംസകൾ', 'Happy Independence Day'],
+  ['09-05', "Teachers' Day", 'അധ്യാപക ദിനാശംസകൾ', "Happy Teachers' Day"],
+  ['09-15', "Engineers' Day", 'എഞ്ചിനീയേഴ്സ് ദിനാശംസകൾ', "Happy Engineers' Day"],
+  ['10-02', 'Gandhi Jayanti', 'ഗാന്ധി ജയന്തി', 'Gandhi Jayanti'],
+  ['11-01', 'Kerala Piravi', 'കേരളപ്പിറവി ആശംസകൾ', 'Happy Kerala Piravi'],
+  ['11-14', "Children's Day", 'ശിശുദിനാശംസകൾ', "Happy Children's Day"],
+  ['12-25', 'Christmas', 'ക്രിസ്മസ് ആശംസകൾ', 'Merry Christmas'],
+  ['12-31', "New Year's Eve", 'പുതുവർഷത്തിലേക്ക്', 'See you in the new year'],
+];
+// Moon-based dates (approximate: check a day before posting).
+const LUNAR_DAYS = {
+  2026: [['08-26', 'Onam', 'ഓണാശംസകൾ', 'Happy Onam'], ['11-08', 'Diwali', 'ദീപാവലി ആശംസകൾ', 'Happy Diwali']],
+  2027: [
+    ['01-14', 'Makaravilakku · Pongal', 'മകരവിളക്ക് ആശംസകൾ', 'Happy Pongal'],
+    ['02-08', 'Ramadan begins', 'റമദാൻ കരീം', 'Ramadan Kareem'],
+    ['03-10', 'Eid al-Fitr', 'ഈദ് മുബാറക്', 'Eid Mubarak'],
+    ['04-14', 'Vishu', 'വിഷു ആശംസകൾ', 'Happy Vishu'],
+    ['05-17', 'Bakrid', 'ബക്രീദ് ആശംസകൾ', 'Eid al-Adha Mubarak'],
+    ['09-12', 'Onam', 'ഓണാശംസകൾ', 'Happy Onam'],
+    ['10-29', 'Diwali', 'ദീപാവലി ആശംസകൾ', 'Happy Diwali'],
+  ],
+  2028: [
+    ['01-15', 'Makaravilakku · Pongal', 'മകരവിളക്ക് ആശംസകൾ', 'Happy Pongal'],
+    ['02-27', 'Eid al-Fitr', 'ഈദ് മുബാറക്', 'Eid Mubarak'],
+    ['04-14', 'Vishu', 'വിഷു ആശംസകൾ', 'Happy Vishu'],
+  ],
+};
+function easterSunday(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  return new Date(y, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1);
+}
+const nthSunday = (y, month, n) => {
+  const d = new Date(y, month, 1);
+  d.setDate(1 + ((7 - d.getDay()) % 7) + (n - 1) * 7);
+  return d;
+};
+let myDays = [];
+const festCache = new Map();
+function festivalsOfYear(y) {
+  if (festCache.has(y)) return festCache.get(y);
+  const md = (d) => `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const easter = easterSunday(y);
+  const shift = (n) => new Date(easter.getFullYear(), easter.getMonth(), easter.getDate() + n);
+  const list = [
+    ...FIXED_DAYS.map(([d, en, ml, greet]) => ({ md: d, en, ml, greet })),
+    { md: md(shift(-7)), en: 'Palm Sunday', ml: 'ഓശാന ഞായർ', greet: 'Blessed Palm Sunday' },
+    { md: md(shift(-2)), en: 'Good Friday', ml: 'ദുഃഖവെള്ളി', greet: 'Good Friday' },
+    { md: md(easter), en: 'Easter', ml: 'ഈസ്റ്റർ ആശംസകൾ', greet: 'Happy Easter' },
+    { md: md(nthSunday(y, 4, 2)), en: "Mother's Day", ml: 'മാതൃദിനാശംസകൾ', greet: "Happy Mother's Day" },
+    { md: md(nthSunday(y, 5, 3)), en: "Father's Day", ml: 'പിതൃദിനാശംസകൾ', greet: "Happy Father's Day" },
+    ...(LUNAR_DAYS[y] || []).map(([d, en, ml, greet]) => ({ md: d, en, ml, greet, approx: true })),
+  ].map((f) => ({ ...f, key: `${y}-${f.md}-${f.en}` }));
+  festCache.set(y, list);
+  return list;
+}
+function festivalsOn(date) {
+  const md = `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  const y = date.getFullYear();
+  return [
+    ...festivalsOfYear(y).filter((f) => f.md === md),
+    ...myDays.filter((e) => e.md === md).map((e) => ({ md, en: e.name, ml: e.ml || e.name, greet: e.name, mine: true, key: `${y}-${md}-${e.name}` })),
+  ];
+}
+function upcomingFestivals(days = 60) {
+  const out = [];
+  const t = new Date();
+  t.setHours(0, 0, 0, 0);
+  for (let i = 0; i <= days; i++) {
+    const d = new Date(t.getFullYear(), t.getMonth(), t.getDate() + i);
+    for (const f of festivalsOn(d)) out.push({ ...f, date: d });
+  }
+  return out;
+}
+async function loadMyDays() {
+  myDays = await apiFetch('/api/settings/events').then((r) => (r.ok ? r.json() : [])).catch(() => []);
+}
+function renderFestivals() {
+  const list = upcomingFestivals(60);
+  $('#festList').innerHTML = list.length
+    ? list
+        .map((f) => {
+          const days = Math.round((f.date - new Date().setHours(0, 0, 0, 0)) / 864e5);
+          return `<div class="fest-item">
+            <div class="fest-date"><b>${f.date.getDate()}</b><small>${f.date.toLocaleDateString([], { month: 'short' })}</small></div>
+            <div class="fest-name"><b>${esc(f.en)}</b>${f.mine ? ' ⭐' : ''}<small>${esc(f.ml)} · ${days === 0 ? tr('ഇന്ന്', 'today') : tr(`${days} ദിവസം കൂടി`, `in ${days} days`)}${f.approx ? ` · ${tr('തീയതി മാറാം', 'date may vary')}` : ''}</small></div>
+            <button class="btn small" data-fest="${esc(f.key)}">🎨 Create post</button>
+            ${f.mine ? `<button class="icon-btn del" data-myday="${esc(f.md)}|${esc(f.en)}" title="Remove">${UI_ICONS.trash}</button>` : ''}
+          </div>`;
+        })
+        .join('')
+    : `<div class="empty">${tr('അടുത്ത 60 ദിവസം ഒന്നുമില്ല', 'Nothing in the next 60 days')}</div>`;
+}
+$('#festList').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-fest]');
+  if (b) return festivalPost(b.dataset.fest);
+  const del = e.target.closest('[data-myday]');
+  if (del) {
+    const [md, name] = del.dataset.myday.split('|');
+    myDays = myDays.filter((x) => !(x.md === md && x.name === name));
+    await apiFetch('/api/settings/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events: myDays }) });
+    renderFestivals();
+  }
+});
+$('#evAdd').addEventListener('click', async () => {
+  const name = prompt(tr('ദിവസത്തിന്റെ പേര് (ഉദാ: Shop anniversary)', 'Name of the day (e.g. Shop anniversary)'));
+  if (!name) return;
+  const date = prompt(tr('തീയതി (DD-MM, എല്ലാ വർഷവും), ഉദാ: 04-09', 'Date (DD-MM, every year), e.g. 04-09'));
+  const m = String(date || '').match(/^(\d{1,2})[-/.](\d{1,2})$/);
+  if (!m) return toast(tr('തീയതി DD-MM ആയി എഴുതൂ', 'Write the date as DD-MM'), true);
+  const md = `${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  const res = await apiFetch('/api/settings/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events: [...myDays, { md, name }] }) });
+  const json = await res.json().catch(() => []);
+  if (!res.ok) return toast(json.error || 'Could not save', true);
+  myDays = json;
+  renderFestivals();
+  toast(tr('ചേർത്തു', 'Added'));
+});
+loadMyDays().then(() => {
+  if (!$('[data-view="queue"].view').hidden) renderFestivals();
+});
+
+// One click: composer scheduled for that day at 9 AM + a ready festive design.
+function festivalPost(key) {
+  const [y, mm, dd] = key.split('-');
+  const date = new Date(Number(y), Number(mm) - 1, Number(dd.slice(0, 2)), 9, 0);
+  const f = festivalsOn(date).find((x) => x.key === key) || festivalsOn(date)[0];
+  if (!f) return;
+  location.hash = '#create';
+  setTimeout(() => {
+    const radio = document.querySelector('input[name=mode][value=schedule]');
+    if (date > new Date()) {
+      radio.checked = true;
+      updateWhen();
+      $('#scheduleAt').value = toLocalInput(date);
+    }
+    const w = composerWs();
+    if (!caption.value.trim()) {
+      caption.value = `${f.ml} ✨\n\n${f.greet}${w ? ` from all of us at ${w.name}` : ''}!`;
+      caption.dispatchEvent(new Event('input'));
+    }
+    openDesigner();
+    const set = (id, v) => {
+      const el = $('#' + id);
+      el.value = v;
+    };
+    set('dKicker', f.en);
+    set('dHead', f.greet);
+    set('dAccent', f.ml);
+    set('dSub', w ? `${tr('സ്നേഹത്തോടെ', 'With love from')} ${w.name}` : '');
+    set('dCta', '');
+    set('dBadge', '');
+    if (!picked.some(isImage)) dTemplate = 'bigtype';
+    renderTemplateGrid();
+    drawDesigns();
+  }, 150);
+}
+
+// =====================================================================
+//  Team (roles) — what this person may do
+// =====================================================================
+let myRole = 'owner';
+function applyRole(me) {
+  myRole = me.role || 'owner';
+  document.body.classList.toggle('role-editor', myRole === 'editor');
+  document.body.classList.toggle('role-member', myRole !== 'owner');
+  const bar = $('#teamBar');
+  bar.hidden = myRole === 'owner';
+  if (myRole !== 'owner') {
+    $('#teamText').textContent =
+      myRole === 'editor'
+        ? tr(`👥 ${me.team}-ന്റെ account-ൽ Editor ആയി. നിങ്ങൾക്ക് drafts ഉണ്ടാക്കാം; owner publish ചെയ്യും.`, `👥 Working in ${me.team}'s account as Editor. You make drafts; the owner publishes them.`)
+        : tr(`👥 ${me.team}-ന്റെ account-ൽ Admin ആയി.`, `👥 Working in ${me.team}'s account as Admin.`);
+  }
+  if (myRole === 'editor') {
+    const d = document.querySelector('input[name=mode][value=draft]');
+    if (d && !d.checked) {
+      d.checked = true;
+      updateWhen?.();
+    }
+  }
+}
+$('#teamLeave').addEventListener('click', async () => {
+  if (!confirm(tr('ഈ team വിടട്ടേ? നിങ്ങളുടെ സ്വന്തം account-ലേക്ക് മടങ്ങും.', 'Leave this team? You go back to your own account.'))) return;
+  await apiFetch('/api/team/leave', { method: 'POST' });
+  location.reload();
+});
+if (pendingJoin) {
+  apiFetch('/api/team/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: pendingJoin }) })
+    .then((r) => r.json().then((j) => [r.ok, j]))
+    .then(([ok, j]) => {
+      if (!ok) return showBanner(j.error || 'Invite failed', true);
+      toast(tr(`${j.team}-ന്റെ team-ൽ ചേർന്നു`, `You joined ${j.team}'s team`));
+      setTimeout(() => location.reload(), 900);
+    });
+}
+async function loadTeam() {
+  const card = $('#teamCard');
+  if (myRole !== 'owner') {
+    card.hidden = true;
+    return;
+  }
+  const t = await apiFetch('/api/team').then((r) => r.json()).catch(() => null);
+  if (!t) return;
+  card.hidden = false;
+  $('#teamList').innerHTML =
+    [
+      ...t.members.map(
+        (m) => `<div class="bio-item"><div><b>${esc(m.name || m.email)}</b><br><small class="muted">${esc(m.email)}</small></div>
+          <div class="bio-actions"><select class="text mini" data-member-role="${esc(m.userId)}"><option value="editor" ${m.role === 'editor' ? 'selected' : ''}>Editor</option><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Admin</option></select>
+          <button class="icon-btn del" data-member-remove="${esc(m.userId)}" title="Remove">${UI_ICONS.trash}</button></div></div>`,
+      ),
+      ...t.invites.map(
+        (i) => `<div class="bio-item"><div><b>${tr('Invite', 'Invite')} · ${esc(i.role)}</b><br><small class="muted">${tr('7 ദിവസം valid · ഒരാൾക്ക് മാത്രം', 'valid 7 days · one person')}</small></div>
+          <div class="bio-actions"><button class="btn small" data-copy="${esc(i.link)}">Copy link</button><button class="icon-btn del" data-inv-del="${esc(i.token)}" title="Delete">${UI_ICONS.trash}</button></div></div>`,
+      ),
+    ].join('') || `<div class="empty">${tr('Team-ൽ ഇതുവരെ ആരുമില്ല', 'No one in the team yet')}</div>`;
+}
+$('#invMake').addEventListener('click', async () => {
+  const res = await apiFetch('/api/team/invite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: $('#invRole').value }) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(j.error || 'Failed', true);
+  await navigator.clipboard.writeText(j.link).catch(() => {});
+  toast(tr('Invite link copy ചെയ്തു. WhatsApp-ൽ അയക്കൂ', 'Invite link copied. Send it on WhatsApp'));
+  loadTeam();
+});
+$('#teamList').addEventListener('click', async (e) => {
+  const copy = e.target.closest('[data-copy]');
+  const rm = e.target.closest('[data-member-remove]');
+  const del = e.target.closest('[data-inv-del]');
+  if (copy) {
+    await navigator.clipboard.writeText(copy.dataset.copy).catch(() => {});
+    toast(tr('Link copy ചെയ്തു', 'Link copied'));
+  } else if (rm) {
+    if (!confirm(tr('ഇയാളെ team-ൽ നിന്ന് മാറ്റട്ടേ?', 'Remove this person from the team?'))) return;
+    await apiFetch(`/api/team/${encodeURIComponent(rm.dataset.memberRemove)}/remove`, { method: 'POST' });
+    loadTeam();
+  } else if (del) {
+    await apiFetch(`/api/team/invite/${encodeURIComponent(del.dataset.invDel)}/delete`, { method: 'POST' });
+    loadTeam();
+  }
+});
+$('#teamList').addEventListener('change', async (e) => {
+  const s = e.target.closest('[data-member-role]');
+  if (!s) return;
+  await apiFetch(`/api/team/${encodeURIComponent(s.dataset.memberRole)}/role`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: s.value }) });
+  toast(tr('Role മാറ്റി', 'Role changed'));
+});
+
+// =====================================================================
+//  Plan & billing (Razorpay)
+// =====================================================================
+let billing = null;
+async function loadPlan() {
+  billing = await apiFetch('/api/billing').then((r) => r.json()).catch(() => null);
+  if (!billing) return;
+  const b = billing;
+  const inr = (n) => `₹${n.toLocaleString('en-IN')}`;
+  $('#planNow').textContent = b.free ? tr('Owner account · limit ഇല്ല', 'Owner account · no limits') : b.plan ? `${b.plans.find((p) => p.id === b.plan)?.name} · ${b.status}` : b.status === 'trial' ? tr('Free trial', 'Free trial') : tr('Plan ഇല്ല', 'No plan');
+  const notes = [];
+  if (!b.free && b.status === 'trial') notes.push(tr(`Free trial ${new Date(b.trialEnds).toLocaleDateString()} വരെ (${b.channels} channels).`, `Free trial until ${new Date(b.trialEnds).toLocaleDateString()} (${b.channels} channels).`));
+  if (b.channels != null) notes.push(tr(`${b.used} / ${b.channels} channels ഉപയോഗിക്കുന്നു.`, `${b.used} of ${b.channels} channels used.`));
+  if (!b.configured) notes.push(tr('Payments ഇതുവരെ set up ചെയ്തിട്ടില്ല (Razorpay keys Vercel-ൽ ചേർക്കണം).', 'Payments are not set up yet (Razorpay keys need to be added in Vercel).'));
+  if (!b.enforced) notes.push(tr('Limits ഇപ്പോൾ ഓഫ് ആണ് (BILLING_ON=1 ആക്കിയാൽ ഓണാകും).', 'Limits are off for now (they turn on with BILLING_ON=1).'));
+  $('#planNote').textContent = notes.join(' ');
+  $('#planList').innerHTML = b.plans
+    .map(
+      (p) => `<div class="plan ${b.plan === p.id ? 'on' : ''}">
+        <b>${esc(p.name)}</b>
+        <div class="price">${inr(p.price)}<small>/${tr('മാസം', 'month')}</small></div>
+        <small>${p.channels} channels · ${tr('എല്ലാ features-ഉം', 'all features')}</small>
+        ${b.plan === p.id ? `<span class="tag">${tr('ഇപ്പോഴത്തെ plan', 'Current plan')}</span>` : `<button class="btn small" data-plan="${p.id}" ${!b.configured || !p.ready || b.free ? 'disabled' : ''}>${tr('ഇത് എടുക്കൂ', 'Choose')}</button>`}
+      </div>`,
+    )
+    .join('');
+  $('#planActions').innerHTML = b.subscriptionId && b.status === 'active' ? `<button class="btn ghost" id="planCancel">${tr('Subscription നിർത്തുക (ഈ മാസം അവസാനം)', 'Cancel at the end of this period')}</button>` : '';
+}
+function loadRazorpay() {
+  if (window.Razorpay) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('Could not load Razorpay'));
+    document.head.append(s);
+  });
+}
+$('#planList').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-plan]');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const res = await apiFetch('/api/billing/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: b.dataset.plan }) });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || 'Could not start');
+    await loadRazorpay();
+    const rzp = new window.Razorpay({
+      key: j.keyId,
+      subscription_id: j.subscriptionId,
+      name: 'One Upload',
+      description: `${j.plan} plan`,
+      prefill: { name: j.name, email: j.email },
+      theme: { color: '#8b5cf6' },
+      handler: async (resp) => {
+        const v = await apiFetch('/api/billing/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(resp) });
+        const vj = await v.json().catch(() => ({}));
+        if (!v.ok) return toast(vj.error || 'Payment could not be verified', true);
+        toast(tr('Plan ഓണായി. നന്ദി!', 'Your plan is active. Thank you!'));
+        loadPlan();
+      },
+    });
+    rzp.open();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    b.disabled = false;
+  }
+});
+$('#planActions').addEventListener('click', async (e) => {
+  if (!e.target.closest('#planCancel')) return;
+  if (!confirm(tr('Subscription നിർത്തട്ടേ? ഈ billing period അവസാനിക്കുന്നത് വരെ plan തുടരും.', 'Cancel the subscription? The plan stays until the end of this billing period.'))) return;
+  const r = await apiFetch('/api/billing/cancel', { method: 'POST' });
+  const j = await r.json().catch(() => ({}));
+  toast(r.ok ? tr('നിർത്തി', 'Cancelled') : j.error || 'Failed', !r.ok);
+  loadPlan();
+});
+
+// =====================================================================
+//  Monthly client report (opens a printable page)
+// =====================================================================
+function renderReportForm() {
+  $('#repClient').innerHTML = `<option value="">${tr('എല്ലാ channels', 'All channels')}</option>` + workspaces.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
+  $('#repClient').value = currentWs || '';
+  const now = new Date();
+  $('#repMonth').innerHTML = Array.from({ length: 12 }, (_, i) => new Date(now.getFullYear(), now.getMonth() - i, 1))
+    .map((d) => `<option value="${d.getFullYear()}-${d.getMonth()}">${d.toLocaleDateString([], { month: 'long', year: 'numeric' })}</option>`)
+    .join('');
+}
+$('#repMake').addEventListener('click', async () => {
+  const w = workspaces.find((x) => x.id === $('#repClient').value);
+  const [y, m] = $('#repMonth').value.split('-').map(Number);
+  const from = new Date(y, m, 1);
+  const to = new Date(y, m + 1, 1);
+  const ids = new Set(w ? allChannels.filter((c) => c.workspaceId === w.id).map((c) => c.id) : allChannels.map((c) => c.id));
+  const stats = (await loadStats()) || { rows: [] };
+  const posts = rawJobs.filter((j) => {
+    const t = new Date(j.postedAt || j.createdAt);
+    return j.status === 'posted' && t >= from && t < to && Object.entries(j.platforms || {}).some(([k, s]) => ids.has(k) && s.state === 'done' && !s.deleted);
+  });
+  const per = {};
+  const rows = posts.map((j) => {
+    const lines = (stats.rows.find((r) => r.id === j.id)?.lines || []).filter((l) => ids.has(l.channelId));
+    const done = Object.entries(j.platforms).filter(([k, t]) => ids.has(k) && t.state === 'done' && !t.deleted);
+    for (const [k, t] of done) {
+      const p = (per[t.platform] ||= { posts: 0, likes: 0, comments: 0, views: 0 });
+      p.posts++;
+      const l = lines.find((x) => x.channelId === k);
+      if (l) {
+        p.likes += l.likes || 0;
+        p.comments += l.comments || 0;
+        p.views += l.views || 0;
+      }
+    }
+    const score = lines.reduce((n, l) => n + (l.likes || 0) * 3 + (l.comments || 0) * 5 + (l.views || 0) / 50, 0);
+    return { j, lines, done, score, thumb: lines.find((l) => l.thumb)?.thumb };
+  });
+  const top = [...rows].sort((a, b) => b.score - a.score).slice(0, 6);
+  const accent = w?.brand.accent || '#8b5cf6';
+  const month = from.toLocaleDateString([], { month: 'long', year: 'numeric' });
+  const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
+  const logo = w?.brand.hasLogo ? `<img class="logo" src="${location.origin}/api/workspaces/${encodeURIComponent(w.id)}/logo" alt="">` : '';
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(w?.name || 'All channels')} · ${esc(month)}</title>
+  <style>
+  body{font-family:system-ui,"Segoe UI",Roboto,sans-serif;color:#1c1a18;margin:0;padding:36px;max-width:900px;margin:auto}
+  header{display:flex;align-items:center;gap:18px;border-bottom:4px solid ${accent};padding-bottom:16px}
+  header .logo{height:56px;max-width:180px;object-fit:contain;background:${w?.brand.bg || '#fff'};padding:6px;border-radius:8px}
+  h1{margin:0;font-size:26px}h2{font-size:18px;margin:28px 0 10px}small,.muted{color:#777}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+  .tile{border:1px solid #e6e1da;border-radius:12px;padding:14px}.tile b{font-size:24px;display:block}
+  table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:8px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}
+  .top{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.top div{border:1px solid #e6e1da;border-radius:12px;overflow:hidden;font-size:13px}
+  .top img{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:#eee}.top p{margin:8px}
+  .print{position:fixed;right:20px;top:20px;background:${accent};color:#fff;border:0;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer}
+  @media print{.print{display:none}body{padding:0}}
+  </style></head><body>
+  <button class="print" onclick="print()">Save as PDF</button>
+  <header>${logo}<div><h1>${esc(w?.name || 'All channels')}</h1><small>Social media report · ${esc(month)}</small></div></header>
+  <h2>Summary</h2>
+  <div class="tiles">
+    <div class="tile"><b>${posts.length}</b>posts published</div>
+    ${Object.entries(per)
+      .map(([p, s]) => `<div class="tile"><b>${s.posts}</b>${esc(NAMES[p] || p)} posts<br><small>${fmt(s.likes)} likes · ${fmt(s.comments)} comments${s.views ? ` · ${fmt(s.views)} views` : ''}</small></div>`)
+      .join('')}
+  </div>
+  ${top.length ? `<h2>Top posts</h2><div class="top">${top.map((r) => `<div>${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : ''}<p><b>${esc(titleOf(r.j).slice(0, 70))}</b><br><small>${r.lines.map((l) => `${esc(NAMES[l.platform] || l.platform)}: ${fmt(l.likes)} ♥ · ${fmt(l.comments)} 💬${l.views ? ` · ${fmt(l.views)} views` : ''}`).join('<br>')}</small></p></div>`).join('')}</div>` : ''}
+  <h2>All posts</h2>
+  <table><tr><th>Date</th><th>Post</th><th>Channels</th></tr>
+  ${rows
+    .sort((a, b) => new Date(a.j.postedAt || a.j.createdAt) - new Date(b.j.postedAt || b.j.createdAt))
+    .map((r) => `<tr><td>${new Date(r.j.postedAt || r.j.createdAt).toLocaleDateString()}</td><td>${esc(titleOf(r.j).slice(0, 90))}</td><td>${r.done.map(([, t]) => esc(t.channelName || t.platform)).join(', ')}</td></tr>`)
+    .join('') || '<tr><td colspan="3" class="muted">No posts this month</td></tr>'}
+  </table>
+  <p class="muted" style="margin-top:26px;font-size:12px">Likes, comments and views as of ${new Date().toLocaleDateString()}. Reach and impressions will be added once Meta approves the insights permission.</p>
+  </body></html>`;
+  const win = window.open('', '_blank');
+  if (!win) return toast(tr('Popup തടഞ്ഞു. ഈ site-ന് popups അനുവദിക്കൂ', 'The popup was blocked. Allow popups for this site'), true);
+  win.document.write(html);
+  win.document.close();
+});
+
+// =====================================================================
+//  Phone app (PWA) + push notifications
+// =====================================================================
+let installPrompt = null;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $('#appInstall').hidden = false;
+});
+$('#appInstall').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => null);
+  installPrompt = null;
+  $('#appInstall').hidden = true;
+});
+const b64ToBytes = (b64) => {
+  const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+};
+async function renderPushState() {
+  const st = $('#pushState');
+  if (!('PushManager' in window) || !('serviceWorker' in navigator)) {
+    st.textContent = tr('ഈ browser-ൽ notifications ഇല്ല (iPhone-ൽ ആദ്യം Home Screen-ൽ ചേർക്കൂ).', 'Notifications are not available in this browser (on iPhone, add to Home Screen first).');
+    $('#pushOn').hidden = true;
+    return;
+  }
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  $('#pushOn').hidden = Boolean(sub);
+  $('#pushTest').hidden = !sub;
+  st.textContent = sub ? tr('ഈ device-ൽ notifications ഓണാണ് ✓', 'Notifications are on for this device ✓') : Notification.permission === 'denied' ? tr('Notifications browser settings-ൽ block ആണ്.', 'Notifications are blocked in the browser settings.') : '';
+}
+$('#pushOn').addEventListener('click', async () => {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return renderPushState();
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(status.pushKey) });
+    const res = await apiFetch('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON() }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not save');
+    toast(tr('Notifications ഓണായി', 'Notifications are on'));
+  } catch (err) {
+    toast(err.message, true);
+  }
+  renderPushState();
+});
+$('#pushTest').addEventListener('click', async () => {
+  const r = await apiFetch('/api/push/test', { method: 'POST' });
+  const j = await r.json().catch(() => ({}));
+  toast(r.ok ? tr('Test notification അയച്ചു', 'Test notification sent') : j.error || 'Failed', !r.ok);
 });
 
 async function loadIdeas() {
@@ -3289,7 +3777,7 @@ function preselectChannel(id) {
 }
 
 // ---------- navigation ----------
-const VIEW_NAMES = ['create', 'queue', 'calendar', 'posted', 'ideas', 'analytics', 'channels', 'channel', 'bio', 'auto'];
+const VIEW_NAMES = ['create', 'queue', 'calendar', 'posted', 'ideas', 'analytics', 'channels', 'channel', 'bio', 'auto', 'plan'];
 function showView(hash) {
   let name = hash;
   let arg = null;
@@ -3326,6 +3814,13 @@ function showView(hash) {
   if (name === 'ideas') loadIdeas();
   if (name === 'bio') loadBio();
   if (name === 'auto') loadRules();
+  if (name === 'plan') loadPlan();
+  if (name === 'queue') renderFestivals();
+  if (name === 'analytics') renderReportForm();
+  if (name === 'channels') {
+    loadTeam();
+    renderPushState();
+  }
   if (name === 'queue') loadSlots();
   if (name === 'analytics') loadAnalytics();
   if (name === 'queue') loadCronInfo();

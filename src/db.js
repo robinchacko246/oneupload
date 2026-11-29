@@ -95,6 +95,26 @@ export function ensureSchema() {
         created_at timestamptz NOT NULL DEFAULT now()
       )`,
       'ALTER TABLE channels ADD COLUMN IF NOT EXISTS workspace_id text',
+      // Team: other users who work in an owner's account (role editor = drafts only, admin = everything but team/billing).
+      `CREATE TABLE IF NOT EXISTS team_members (
+        user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        owner_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role text NOT NULL DEFAULT 'editor',
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
+      `CREATE TABLE IF NOT EXISTS team_invites (
+        token text PRIMARY KEY,
+        owner_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role text NOT NULL DEFAULT 'editor',
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
+      // Web push subscriptions (installed app on phones / browsers).
+      `CREATE TABLE IF NOT EXISTS push_subs (
+        endpoint text PRIMARY KEY,
+        user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        keys jsonb NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
       // Per-user settings (queue times).
       `ALTER TABLE users ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}'::jsonb`,
       // Claude connector (MCP): sha256 of the user's connector key.
@@ -495,4 +515,80 @@ export async function setChannelWorkspace(userId, channelId, workspaceId) {
 export async function usersWithAlerts() {
   const rows = await q(`SELECT id, email, settings FROM users WHERE (settings->'notify'->>'on')::boolean IS TRUE`);
   return rows.map((r) => ({ id: r.id, email: r.email, settings: r.settings || {} }));
+}
+
+// ---------------- team ----------------
+
+export async function teamOf(userId) {
+  const [r] = await q('SELECT owner_id, role FROM team_members WHERE user_id = $1', [userId]);
+  return r ? { ownerId: r.owner_id, role: r.role } : null;
+}
+
+export async function listTeam(ownerId) {
+  const members = await q(
+    `SELECT t.user_id, t.role, t.created_at, u.email, u.name FROM team_members t JOIN users u ON u.id = t.user_id WHERE t.owner_id = $1 ORDER BY t.created_at`,
+    [ownerId],
+  );
+  const invites = await q(`SELECT token, role, created_at FROM team_invites WHERE owner_id = $1 AND created_at > now() - interval '7 days' ORDER BY created_at DESC`, [ownerId]);
+  return {
+    members: members.map((m) => ({ userId: m.user_id, role: m.role, email: m.email, name: m.name, since: iso(m.created_at) })),
+    invites: invites.map((i) => ({ token: i.token, role: i.role, createdAt: iso(i.created_at) })),
+  };
+}
+
+export async function createInvite(ownerId, role) {
+  const token = newId() + newId();
+  await q('INSERT INTO team_invites (token, owner_id, role) VALUES ($1, $2, $3)', [token, ownerId, role]);
+  return token;
+}
+
+export async function deleteInvite(ownerId, token) {
+  await q('DELETE FROM team_invites WHERE owner_id = $1 AND token = $2', [ownerId, token]);
+}
+
+// Uses an invite: the user joins the owner's team. Returns the owner id, or null.
+export async function acceptInvite(userId, token) {
+  const [inv] = await q(`SELECT * FROM team_invites WHERE token = $1 AND created_at > now() - interval '7 days'`, [token]);
+  if (!inv || inv.owner_id === userId) return null;
+  await q(
+    `INSERT INTO team_members (user_id, owner_id, role) VALUES ($1, $2, $3)
+     ON CONFLICT (user_id) DO UPDATE SET owner_id = EXCLUDED.owner_id, role = EXCLUDED.role`,
+    [userId, inv.owner_id, inv.role],
+  );
+  await q('DELETE FROM team_invites WHERE token = $1', [token]);
+  return inv.owner_id;
+}
+
+export async function setMemberRole(ownerId, userId, role) {
+  await q('UPDATE team_members SET role = $3 WHERE owner_id = $1 AND user_id = $2', [ownerId, userId, role]);
+}
+
+export async function removeMember(ownerId, userId) {
+  await q('DELETE FROM team_members WHERE owner_id = $1 AND user_id = $2', [ownerId, userId]);
+}
+
+export async function leaveTeam(userId) {
+  await q('DELETE FROM team_members WHERE user_id = $1', [userId]);
+}
+
+// ---------------- push subscriptions ----------------
+
+export async function savePushSub(userId, endpoint, keys) {
+  await q(
+    `INSERT INTO push_subs (endpoint, user_id, keys) VALUES ($1, $2, $3)
+     ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, keys = EXCLUDED.keys`,
+    [endpoint, userId, JSON.stringify(keys)],
+  );
+}
+
+export async function listPushSubs(userId) {
+  return (await q('SELECT endpoint, keys FROM push_subs WHERE user_id = $1', [userId])).map((r) => ({ endpoint: r.endpoint, keys: r.keys }));
+}
+
+export async function deletePushSub(endpoint) {
+  await q('DELETE FROM push_subs WHERE endpoint = $1', [endpoint]);
+}
+
+export async function usersWithPush() {
+  return (await q('SELECT DISTINCT p.user_id AS id, u.email, u.settings FROM push_subs p JOIN users u ON u.id = p.user_id')).map((r) => ({ id: r.id, email: r.email, settings: r.settings || {} }));
 }

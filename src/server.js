@@ -18,6 +18,8 @@ import { mcpHandler } from './mcp.js';
 import { aiConfigured, writeCaption } from './ai.js';
 import { canWatermarkVideo, watermarkVideo } from './watermark.js';
 import { notifyConfigured, sendEmail } from './notify.js';
+import { sendPush, vapidKeys } from './push.js';
+import { PLANS, TRIAL, billingConfigured, billingEnforced, cancelSubscription, checkoutSignatureOk, createSubscription, planById, webhookSignatureOk } from './billing.js';
 import { migrateLegacyData } from './migrate.js';
 import {
   deleteYouTubeVideo,
@@ -124,7 +126,7 @@ async function basicAuthOwner(req) {
   return owner?.id || null;
 }
 
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '1mb', verify: (req, res, buf) => req.originalUrl.startsWith('/api/billing/webhook') && (req.rawBody = buf) }));
 
 const asyncRoute = (fn) => (req, res) =>
   fn(req, res).catch((err) => {
@@ -222,6 +224,11 @@ const OPEN_PATHS = new Set([
   '/api/cron',
   '/api/tick',
   '/api/auth-info',
+  '/manifest.webmanifest',
+  '/sw.js',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/api/billing/webhook',
 ]);
 
 // Everything below needs a logged-in user (req.userId).
@@ -229,7 +236,19 @@ app.use((req, res, next) => {
   if (OPEN_PATHS.has(req.path) || req.path.startsWith('/b/')) return next();
   (async () => {
     req.userId = sessionUserId(req) || (await basicAuthOwner(req));
-    if (req.userId) return next();
+    if (req.userId) {
+      // Team members work in the owner's account.
+      req.actorId = req.userId;
+      req.role = 'owner';
+      const team = await teamFor(req.userId);
+      if (team) {
+        req.userId = team.ownerId;
+        req.role = team.role;
+      }
+      const block = roleBlock(req);
+      if (block) return req.path.startsWith('/api/') ? res.status(403).json({ error: block }) : res.redirect(`/?error=${encodeURIComponent(block)}`);
+      return next();
+    }
     if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Login required' });
     res.redirect(`/login.html?next=${encodeURIComponent(req.originalUrl)}`);
   })().catch((err) => {
@@ -237,6 +256,32 @@ app.use((req, res, next) => {
     res.status(500).json({ error: err.message });
   });
 });
+
+// Team membership lookups are cached briefly (one per request otherwise).
+const teamCache = new Map();
+async function teamFor(userId) {
+  const hit = teamCache.get(userId);
+  if (hit && Date.now() - hit.at < 60_000) return hit.team;
+  const team = await db.teamOf(userId).catch(() => null);
+  teamCache.set(userId, { at: Date.now(), team });
+  return team;
+}
+// Editors make drafts only; admins can do everything except team and billing.
+const EDITOR_ALLOWED = [/^\/api\/(upload|blob-upload|ai\/caption|ideas|logout|team\/leave|push\/(subscribe|unsubscribe|test))$/, /^\/api\/ideas\/[^/]+\/delete$/, /^\/api\/jobs\/[^/]+\/edit$/];
+function roleBlock(req) {
+  if (req.role === 'owner') return null;
+  const isTeamOrBilling = /^\/api\/(team|billing)(\/|$)/.test(req.path) && !/^\/api\/team\/(leave|me)$/.test(req.path);
+  if (isTeamOrBilling && req.method !== 'GET') return 'Only the account owner can change the team or the plan';
+  if (req.role === 'admin') return null;
+  if (/^\/auth\//.test(req.path)) return 'Only the owner or an admin can connect channels';
+  if (req.method === 'GET') return null;
+  if (EDITOR_ALLOWED.some((r) => r.test(req.path))) {
+    if (req.body && typeof req.body === 'object' && 'mode' in req.body) req.body.mode = 'draft';
+    if (/^\/api\/upload$/.test(req.path) && req.body && typeof req.body === 'object') req.body.mode = 'draft';
+    return null;
+  }
+  return 'Editors can make drafts; the owner or an admin publishes them';
+}
 
 app.get('/login', (req, res) => res.redirect('/login.html'));
 app.use(express.static(config.paths.public));
@@ -271,6 +316,8 @@ app.get('/auth/google/callback', async (req, res) => {
     if (req.query.error) throw new Error(String(req.query.error));
     if (!checkState(String(req.query.state || ''), req.userId)) throw new Error('Login link expired, try again');
     const { tokens, channel } = await youtubeExchangeCode(String(req.query.code));
+    const known = (await db.listChannels(req.userId)).some((c) => c.platform === 'youtube' && c.externalId === String(channel.id));
+    if (!known) await needRoom(req.userId, 1);
     await db.upsertChannel(req.userId, {
       platform: 'youtube',
       externalId: channel.id,
@@ -361,6 +408,10 @@ app.post(
     if (!data) return res.status(404).json({ error: 'This connection link expired. Connect again.' });
     const igIds = new Set((req.body?.instagram || []).map(String));
     const pageIds = new Set((req.body?.facebook || []).map(String));
+    const have = await db.listChannels(req.userId);
+    const isNew = (platform, id) => !have.some((c) => c.platform === platform && c.externalId === String(id));
+    const fresh = data.pages.filter((p) => p.ig && igIds.has(p.ig.id) && isNew('instagram', p.ig.id)).length + data.pages.filter((p) => pageIds.has(p.id) && isNew('facebook', p.id)).length;
+    if (fresh) await needRoom(req.userId, fresh);
     let added = 0;
     for (const page of data.pages) {
       if (page.ig && igIds.has(page.ig.id)) {
@@ -407,9 +458,11 @@ app.get(
   asyncRoute(async (req, res) => {
     // Backup for the timer: opening the app also posts anything that is due.
     waitUntil(runDuePosts().catch((err) => console.error('[schedule]', err)));
-    const [user, channels] = await Promise.all([db.getUser(req.userId), db.listChannels(req.userId)]);
+    const [user, channels, actor] = await Promise.all([db.getUser(req.userId), db.listChannels(req.userId), req.actorId !== req.userId ? db.getUser(req.actorId) : null]);
     res.json({
       user: user && { id: user.id, email: user.email, name: user.name, isOwner: user.isOwner },
+      me: actor ? { name: actor.name, email: actor.email, role: req.role, team: user?.name || user?.email } : { role: 'owner' },
+      pushKey: vapidKeys().publicKey,
       channels: channels.map(channelForUi),
       blobUploads: useBlob,
       maxVideoBytes: MAX_VIDEO_BYTES,
@@ -1886,9 +1939,10 @@ app.get(
 async function alertFailure(post, keys) {
   const s = await db.getSettings(post.userId);
   const n = s.notify || {};
-  if (!n.on || n.failed === false || !n.email || !notifyConfigured()) return;
   const lines = keys.map((k) => `✕ ${post.targets[k].channelName || post.targets[k].platform}: ${post.targets[k].message || 'failed'}`);
   const title = (post.caption || post.fileName || 'A post').split('\n')[0].slice(0, 60);
+  await sendPush(post.userId, { title: `⚠ Post failed: ${title}`, body: lines.join('\n').slice(0, 300), url: '/#posted' }).catch(() => {});
+  if (!n.on || n.failed === false || !n.email || !notifyConfigured()) return;
   await sendEmail(n.email, `⚠ Post failed: ${title}`, [`This post could not be published:`, `“${title}”`, ...lines, 'You can retry it from the Sent page.'], `${config.baseUrl}/#posted`);
 }
 
@@ -1905,11 +1959,12 @@ async function checkChannel(c) {
   }
 }
 async function loginAlerts() {
-  if (!notifyConfigured()) return 0;
   let sent = 0;
-  for (const u of await db.usersWithAlerts()) {
+  const users = new Map();
+  for (const u of [...(await db.usersWithAlerts()), ...(await db.usersWithPush())]) users.set(u.id, u);
+  for (const u of users.values()) {
     const n = u.settings.notify || {};
-    if (n.login === false || !n.email) continue;
+    const wantEmail = n.on && n.login !== false && n.email && notifyConfigured();
     const channels = await db.listChannels(u.id);
     const bad = [];
     for (const c of channels) {
@@ -1919,6 +1974,9 @@ async function loginAlerts() {
     const before = new Set(u.settings.alertState?.bad || []);
     const fresh = bad.filter((b) => !before.has(b.id));
     if (fresh.length) {
+      await sendPush(u.id, { title: `⚠ Reconnect needed: ${fresh.map((b) => b.name).join(', ')}`, body: 'The login stopped working. Scheduled posts to these channels will fail until you connect them again.', url: '/#channels' }).catch(() => {});
+    }
+    if (fresh.length && wantEmail) {
       await sendEmail(
         n.email,
         `⚠ Reconnect needed: ${fresh.map((b) => b.name).join(', ')}`,
@@ -1963,6 +2021,217 @@ app.post(
     if (!n.email) throw httpError(400, 'Save an email address first');
     await sendEmail(n.email, '✅ One Upload alerts are working', ['This is a test alert from One Upload.', 'You will get an email when a post fails or a channel login stops working.'], config.baseUrl);
     res.json({ ok: true });
+  }),
+);
+
+// ---------- the user's own special days (shown with the festivals) ----------
+app.get(
+  '/api/settings/events',
+  asyncRoute(async (req, res) => res.json((await db.getSettings(req.userId)).events || [])),
+);
+app.post(
+  '/api/settings/events',
+  asyncRoute(async (req, res) => {
+    const events = (Array.isArray(req.body?.events) ? req.body.events : [])
+      .slice(0, 100)
+      .map((e) => ({ md: String(e.md || ''), name: String(e.name || '').trim().slice(0, 60), ml: String(e.ml || '').trim().slice(0, 80) }))
+      .filter((e) => /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(e.md) && e.name);
+    res.json((await db.saveSettings(req.userId, { events })).events);
+  }),
+);
+
+// ---------- team ----------
+app.get(
+  '/api/team',
+  asyncRoute(async (req, res) => {
+    if (req.role !== 'owner') return res.json({ me: { role: req.role }, members: [], invites: [] });
+    const t = await db.listTeam(req.userId);
+    res.json({ me: { role: 'owner' }, ...t, invites: t.invites.map((i) => ({ ...i, link: `${config.baseUrl}/?join=${i.token}` })) });
+  }),
+);
+
+app.post(
+  '/api/team/invite',
+  asyncRoute(async (req, res) => {
+    const role = req.body?.role === 'admin' ? 'admin' : 'editor';
+    const token = await db.createInvite(req.userId, role);
+    res.json({ token, role, link: `${config.baseUrl}/?join=${token}` });
+  }),
+);
+
+app.post(
+  '/api/team/invite/:token/delete',
+  asyncRoute(async (req, res) => {
+    await db.deleteInvite(req.userId, req.params.token);
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  '/api/team/:memberId/role',
+  asyncRoute(async (req, res) => {
+    await db.setMemberRole(req.userId, req.params.memberId, req.body?.role === 'admin' ? 'admin' : 'editor');
+    teamCache.delete(req.params.memberId);
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  '/api/team/:memberId/remove',
+  asyncRoute(async (req, res) => {
+    await db.removeMember(req.userId, req.params.memberId);
+    teamCache.delete(req.params.memberId);
+    res.json({ ok: true });
+  }),
+);
+
+// The logged-in person (not the owner they work for) accepts an invite.
+app.post(
+  '/api/team/join',
+  asyncRoute(async (req, res) => {
+    const owner = await db.acceptInvite(req.actorId, String(req.body?.token || ''));
+    if (!owner) throw httpError(400, 'This invite link is not valid any more. Ask for a new one.');
+    teamCache.delete(req.actorId);
+    const o = await db.getUser(owner);
+    res.json({ ok: true, team: o?.name || o?.email });
+  }),
+);
+
+app.post(
+  '/api/team/leave',
+  asyncRoute(async (req, res) => {
+    await db.leaveTeam(req.actorId);
+    teamCache.delete(req.actorId);
+    res.json({ ok: true });
+  }),
+);
+
+// ---------- billing (Razorpay) ----------
+async function planOf(userId) {
+  const [user, s] = await Promise.all([db.getUser(userId), db.getSettings(userId)]);
+  const b = s.billing || {};
+  const active = b.status === 'active' && (!b.currentEnd || new Date(b.currentEnd).getTime() > Date.now() - 3 * 864e5);
+  const plan = active ? planById(b.plan) : null;
+  const trialEnds = new Date(new Date(user?.createdAt || Date.now()).getTime() + TRIAL.days * 864e5);
+  const free = Boolean(user?.isOwner) || !billingEnforced();
+  return {
+    free,
+    plan: plan?.id || null,
+    status: b.status || (free ? 'free' : trialEnds > new Date() ? 'trial' : 'none'),
+    trialEnds: trialEnds.toISOString(),
+    channels: free ? Infinity : plan ? plan.channels : trialEnds > new Date() ? TRIAL.channels : 0,
+    subscriptionId: b.subscriptionId || null,
+    currentEnd: b.currentEnd || null,
+  };
+}
+async function needRoom(userId, n) {
+  const p = await planOf(userId);
+  if (p.free) return;
+  const used = (await db.listChannels(userId)).length;
+  if (used + n > p.channels) {
+    throw httpError(400, p.channels ? `Your plan allows ${p.channels} channels (${used} connected). Upgrade on the Plan page.` : 'Your trial has ended. Choose a plan on the Plan page to connect channels.');
+  }
+}
+
+app.get(
+  '/api/billing',
+  asyncRoute(async (req, res) => {
+    const p = await planOf(req.userId);
+    res.json({
+      ...p,
+      channels: Number.isFinite(p.channels) ? p.channels : null,
+      used: (await db.listChannels(req.userId)).length,
+      plans: PLANS.map(({ env, ...x }) => ({ ...x, ready: Boolean(process.env[env]) })),
+      configured: billingConfigured(),
+      enforced: billingEnforced(),
+      keyId: process.env.RAZORPAY_KEY_ID || null,
+    });
+  }),
+);
+
+app.post(
+  '/api/billing/subscribe',
+  asyncRoute(async (req, res) => {
+    if (!billingConfigured()) throw httpError(400, 'Payments are not set up yet');
+    const plan = planById(String(req.body?.plan || ''));
+    if (!plan) throw httpError(400, 'Choose a plan');
+    const user = await db.getUser(req.userId);
+    const sub = await createSubscription(plan, req.userId);
+    await db.saveSettings(req.userId, { billingPending: { plan: plan.id, subscriptionId: sub.id, at: new Date().toISOString() } });
+    res.json({ subscriptionId: sub.id, keyId: process.env.RAZORPAY_KEY_ID, plan: plan.id, name: user?.name || '', email: user?.email || '' });
+  }),
+);
+
+// Checkout finished in the browser: check Razorpay's signature, then switch the plan on.
+app.post(
+  '/api/billing/verify',
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const pending = (await db.getSettings(req.userId)).billingPending;
+    if (!pending || pending.subscriptionId !== b.razorpay_subscription_id) throw httpError(400, 'Unknown subscription');
+    if (!checkoutSignatureOk({ paymentId: b.razorpay_payment_id, subscriptionId: b.razorpay_subscription_id, signature: b.razorpay_signature })) throw httpError(400, 'Payment could not be verified');
+    await db.saveSettings(req.userId, { billing: { plan: pending.plan, status: 'active', subscriptionId: pending.subscriptionId, since: new Date().toISOString(), currentEnd: new Date(Date.now() + 31 * 864e5).toISOString() } });
+    res.json(await planOf(req.userId));
+  }),
+);
+
+app.post(
+  '/api/billing/cancel',
+  asyncRoute(async (req, res) => {
+    const b = (await db.getSettings(req.userId)).billing || {};
+    if (!b.subscriptionId) throw httpError(400, 'No subscription to cancel');
+    await cancelSubscription(b.subscriptionId);
+    await db.saveSettings(req.userId, { billing: { ...b, cancelAtEnd: true } });
+    res.json({ ok: true });
+  }),
+);
+
+// Razorpay webhook (subscription.activated / charged / cancelled / halted / completed).
+app.post('/api/billing/webhook', async (req, res) => {
+  try {
+    if (!webhookSignatureOk(req.rawBody, req.headers['x-razorpay-signature'])) return res.status(400).json({ error: 'Bad signature' });
+    const ev = req.body || {};
+    const sub = ev.payload?.subscription?.entity;
+    const userId = sub?.notes?.userId;
+    if (sub && userId && (await db.getUser(userId))) {
+      const old = (await db.getSettings(userId)).billing || {};
+      const status = { 'subscription.activated': 'active', 'subscription.charged': 'active', 'subscription.resumed': 'active', 'subscription.pending': 'active', 'subscription.halted': 'halted', 'subscription.cancelled': 'cancelled', 'subscription.completed': 'cancelled', 'subscription.paused': 'paused' }[ev.event];
+      if (status) {
+        await db.saveSettings(userId, {
+          billing: { ...old, plan: sub.notes?.plan || old.plan, status, subscriptionId: sub.id, currentEnd: sub.current_end ? new Date(sub.current_end * 1000).toISOString() : old.currentEnd },
+        });
+      }
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[billing webhook]', err);
+    res.status(500).json({ error: 'failed' });
+  }
+});
+
+// ---------- push notifications (installed app) ----------
+app.post(
+  '/api/push/subscribe',
+  asyncRoute(async (req, res) => {
+    const s = req.body?.subscription || {};
+    if (!/^https:\/\//.test(String(s.endpoint || '')) || !s.keys?.p256dh || !s.keys?.auth) throw httpError(400, 'Bad subscription');
+    await db.savePushSub(req.userId, String(s.endpoint), { p256dh: String(s.keys.p256dh), auth: String(s.keys.auth) });
+    res.json({ ok: true });
+  }),
+);
+app.post(
+  '/api/push/unsubscribe',
+  asyncRoute(async (req, res) => {
+    if (req.body?.endpoint) await db.deletePushSub(String(req.body.endpoint));
+    res.json({ ok: true });
+  }),
+);
+app.post(
+  '/api/push/test',
+  asyncRoute(async (req, res) => {
+    const sent = await sendPush(req.userId, { title: '✅ One Upload notifications work', body: 'You will get a notification when a post fails or a login stops working.', url: '/' });
+    if (!sent) throw httpError(400, 'No device is subscribed yet');
+    res.json({ sent });
   }),
 );
 
