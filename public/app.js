@@ -1737,6 +1737,7 @@ function refreshForWs() {
 async function loadWorkspaces() {
   try {
     workspaces = await apiFetch('/api/workspaces').then((r) => r.json());
+    fillBulkMusicClients();
   } catch {
     return;
   }
