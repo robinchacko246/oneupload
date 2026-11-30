@@ -1,0 +1,41 @@
+{
+  "note": "Original tracks made by One Upload (tools/make_music.py). Free to use anywhere, no credit needed.",
+  "tracks": [
+    {
+      "id": "sunny-pop",
+      "name": "Sunny Pop",
+      "mood": "Upbeat, happy",
+      "file": "/music/sunny-pop.mp3"
+    },
+    {
+      "id": "fresh-clean",
+      "name": "Fresh & Clean",
+      "mood": "Bright, bouncy",
+      "file": "/music/fresh-clean.mp3"
+    },
+    {
+      "id": "lofi-chill",
+      "name": "Lo-fi Chill",
+      "mood": "Relaxed beat",
+      "file": "/music/lofi-chill.mp3"
+    },
+    {
+      "id": "elegant-piano",
+      "name": "Elegant Piano",
+      "mood": "Soft, classy",
+      "file": "/music/elegant-piano.mp3"
+    },
+    {
+      "id": "festive-celebration",
+      "name": "Festive Celebration",
+      "mood": "Festival, Kerala vibe",
+      "file": "/music/festive-celebration.mp3"
+    },
+    {
+      "id": "calm-glow",
+      "name": "Calm Glow",
+      "mood": "Calm, dreamy",
+      "file": "/music/calm-glow.mp3"
+    }
+  ]
+}

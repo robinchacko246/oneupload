@@ -54,3 +54,45 @@ export function makeThumb(input, { video = true, width = 360 } = {}) {
     });
   });
 }
+
+// A photo (feed post or story) as a 9:16 video with music: the photo sits on a blurred copy of
+// itself with a slow zoom, and the track fades in and out. Instagram/Facebook do not let apps use
+// their own music library, so the music has to be inside the video.
+function runFfmpeg(args, what, timeoutMs = 150000) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    const timer = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
+    p.stderr.on('data', (d) => (err = (err + d).slice(-2000)));
+    p.on('error', reject);
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      code === 0 ? resolve() : reject(new Error(`${what} failed: ${err.trim().split('\n').pop() || code}`));
+    });
+  });
+}
+
+export async function photoToMusicVideo(image, music, output, { seconds = 15 } = {}) {
+  if (!canWatermarkVideo()) throw new Error('ffmpeg is not available on this server');
+  const s = Math.min(60, Math.max(5, Number(seconds) || 15));
+  const fps = 24;
+  const frames = s * fps;
+  // 1) One still frame: photo centred on a blurred, darkened copy of itself.
+  const still = `${output}.still.jpg`;
+  await runFfmpeg(
+    ['-y', '-v', 'error', '-i', image, '-filter_complex', '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=40:3,eq=brightness=-0.06[bg];[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2', '-frames:v', '1', '-q:v', '2', still],
+    'Preparing the photo',
+  );
+  // 2) Slow zoom over that frame + the music.
+  try {
+    await runFfmpeg(
+      ['-y', '-v', 'error', '-loop', '1', '-framerate', String(fps), '-t', String(s), '-i', still, '-i', music, '-filter_complex',
+        `[0:v]scale=1188:2112,zoompan=z='1+0.05*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps=${fps},format=yuv420p[v];[1:a]atrim=0:${s},asetpts=N/SR/TB,afade=t=in:d=0.4,afade=t=out:st=${s - 1.8}:d=1.8[a]`,
+        '-map', '[v]', '-map', '[a]', '-t', String(s), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', output],
+      'Adding music',
+    );
+  } finally {
+    fs.rmSync(still, { force: true });
+  }
+  return output;
+}

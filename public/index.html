@@ -166,6 +166,13 @@
             <span class="label">First comment <small class="muted" data-en="(optional · Instagram &amp; Facebook · e.g. hashtags)">(optional · Instagram &amp; Facebook · ഉദാ: hashtags)</small></span>
             <textarea name="firstComment" rows="2" maxlength="2200" placeholder="#kerala #travel #reels"></textarea>
           </div>
+          <div class="group" id="musicGroup" hidden>
+            <span class="label">🎵 Music <small class="muted">(copyright-free · the photo is posted as a 15-second video: a Reel, or a video story)</small></span>
+            <div class="music-row">
+              <select class="text" name="music" id="musicSelect"><option value="">No music</option></select>
+              <button type="button" class="btn small" data-play="#musicSelect">▶ Listen</button>
+            </div>
+          </div>
           <div class="group" id="locGroup">
             <span class="label">📍 Location <small class="muted" data-en="(Instagram + Facebook photo posts and Reels)">(Instagram + Facebook photos, Reels)</small></span>
             <select class="text" name="locationId" id="locSelect"><option value="">—</option></select>
@@ -276,6 +283,17 @@
       <div class="card-title"><h2 data-en="Festivals & special days">ഉത്സവങ്ങൾ · പ്രത്യേക ദിവസങ്ങൾ</h2><button class="btn small" id="evAdd" type="button" data-en="＋ Add your own day">＋ സ്വന്തം ദിവസം</button></div>
       <p class="muted" data-en="Coming up in the next 60 days. “Create post” opens a ready design scheduled for that day.">അടുത്ത 60 ദിവസത്തിൽ വരുന്നവ. “Create post” അമർത്തിയാൽ ആ ദിവസത്തേക്ക് design റെഡിയാകും.</p>
       <div id="festList" class="fest-list"></div>
+    </section>
+    <section class="card" id="musicBulk" hidden>
+      <div class="card-title"><h2>🎵 Music for scheduled posts</h2></div>
+      <p class="muted">Copyright-free tracks made for One Upload (free to use, no credit needed). Scheduled single photos and photo stories with music go out as a 15-second video: photos as Reels, stories as video stories.</p>
+      <div class="music-row">
+        <select class="text" id="bulkMusic"><option value="">No music (remove)</option></select>
+        <button type="button" class="btn small" data-play="#bulkMusic">▶ Listen</button>
+        <select class="text" id="bulkMusicWs"><option value="">All clients</option></select>
+        <button type="button" class="btn-primary" id="bulkMusicGo" style="width:auto;padding:10px 18px">Apply to scheduled</button>
+      </div>
+      <small class="muted" id="bulkMusicNote"></small>
     </section>
     <section class="card">
       <div class="card-title"><h2>Queue</h2></div>
@@ -705,6 +723,13 @@
       <div class="group">
         <span class="label">First comment <small class="muted" data-en="(Instagram &amp; Facebook)">(Instagram &amp; Facebook)</small></span>
         <textarea id="editFirstComment" rows="2" maxlength="2200"></textarea>
+      </div>
+      <div class="group" id="editMusicGroup" hidden>
+        <span class="label">🎵 Music <small class="muted">(photo goes out as a 15-second video)</small></span>
+        <div class="music-row">
+          <select class="text" id="editMusic"><option value="">No music</option></select>
+          <button type="button" class="btn small" data-play="#editMusic">▶ Listen</button>
+        </div>
       </div>
       <div class="group">
         <span class="label">YouTube title <small class="muted" data-en="(empty = first line of the caption)">(ഒഴിച്ചിട്ടാൽ caption-ന്റെ ആദ്യ വരി)</small></span>

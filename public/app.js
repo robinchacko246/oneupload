@@ -65,6 +65,8 @@ let status = {};
 let channels = []; // channels of the selected client (all when no client is selected)
 let allChannels = [];
 let workspaces = [];
+let musicTracks = []; // built-in music (loaded from /music/tracks.json)
+let musicAudio = null;
 let currentWs = ''; // the client filter was replaced by client folders in the sidebar
 localStorage.removeItem('oneupload.ws');
 let channelHealth = {}; // channel id -> { ok, error } (is the login still working?)
@@ -332,7 +334,14 @@ function setPhotoUi(on) {
   });
   $('#storyNote').hidden = !story;
   $('#firstCommentGroup').hidden = story;
+  updateMusicUi();
   updatePickedCount?.();
+}
+// Music only for one photo posted as a photo post or a story.
+function updateMusicUi() {
+  const ok = picked.length === 1 && isImage(picked[0]) && (isStory() || typeRadio('photo').checked);
+  $('#musicGroup').hidden = !ok || !musicTracks.length;
+  if (!ok) $('#musicSelect').value = '';
 }
 $$('input[name=type]').forEach((r) => r.addEventListener('change', () => setPhotoUi(photoMode())));
 
@@ -1164,7 +1173,7 @@ function plannedItem(j, { showDay = false } = {}) {
     ${mediaThumb(j)}
     <div class="body">
       <b>${esc(titleOf(j))}</b>
-      <div class="plats">${platIcons(j)}<span class="st ${j.status}">${ST_LABEL[j.status]}</span><small class="muted">${typeLabel(j)}</small></div>
+      <div class="plats">${platIcons(j)}<span class="st ${j.status}">${ST_LABEL[j.status]}</span><small class="muted">${typeLabel(j)}</small>${j.settings?.music ? `<small class="music-tag" title="${esc(musicTracks.find((t) => t.id === j.settings.music)?.name || 'Music')}">🎵 Music</small>` : ''}</div>
     </div>
     <div class="acts">
       <button class="btn small" data-act="now" data-id="${esc(j.id)}">⚡ Post now</button>
@@ -1259,6 +1268,9 @@ document.addEventListener('click', async (e) => {
 let editing = null;
 function openEditor(job) {
   editing = job;
+  const musicOk = (job.type === 'photo' || job.type === 'story') && job.preview?.kind === 'image' && (job.preview?.count || 1) === 1 && musicTracks.length;
+  $('#editMusicGroup').hidden = !musicOk;
+  $('#editMusic').value = job.settings?.music || '';
   $('#editTitle').textContent = job.status === 'draft' ? 'Edit draft' : 'Edit scheduled post';
   const photo = job.type === 'photo' || job.type === 'carousel';
   $('#editPlatforms').innerHTML = channels.length
@@ -1298,6 +1310,7 @@ $('#editForm').addEventListener('submit', async (e) => {
     firstComment: $('#editFirstComment').value,
     mode,
   };
+  if (!$('#editMusicGroup').hidden) body.music = $('#editMusic').value;
   if (mode === 'schedule') {
     const when = new Date($('#editAt').value);
     if (Number.isNaN(when.getTime()) || when < new Date()) return toast(tr('ഭാവിയിലെ ഒരു സമയം തിരഞ്ഞെടുക്കൂ', 'Pick a time in the future'), true);
@@ -4203,3 +4216,68 @@ loadJobs();
 function typeLabel(j) {
   return { reel: 'Reel', video: 'Video', photo: 'Photo', carousel: 'Carousel', story: 'Story' }[j.type] || 'Video';
 }
+
+
+// =====================================================================
+//  Music (built-in, copyright-free tracks made for One Upload)
+// =====================================================================
+
+
+async function loadMusic() {
+  const j = await fetch('/music/tracks.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  musicTracks = j?.tracks || [];
+  const opts = musicTracks.map((t) => `<option value="${esc(t.id)}">${esc(t.name)} · ${esc(t.mood)}</option>`).join('');
+  for (const id of ['#musicSelect', '#editMusic', '#bulkMusic']) $(id).insertAdjacentHTML('beforeend', opts);
+  if (musicTracks.length) $('#bulkMusic').value = musicTracks[0].id;
+  $('#musicBulk').hidden = !musicTracks.length;
+  fillBulkMusicClients();
+  updateMusicUi();
+}
+
+// ▶ Listen buttons: data-play points at the select whose track to play.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-play]');
+  if (!b) return;
+  const id = $(b.dataset.play).value;
+  const playing = musicAudio && !musicAudio.paused && musicAudio.dataset.id === id && musicAudio.dataset.btn === b.dataset.play;
+  musicAudio?.pause();
+  $$('[data-play]').forEach((x) => (x.textContent = '▶ Listen'));
+  if (playing) return;
+  const t = musicTracks.find((x) => x.id === id);
+  if (!t) return toast('Choose a track first', true);
+  musicAudio = new Audio(t.file);
+  musicAudio.dataset.id = id;
+  musicAudio.dataset.btn = b.dataset.play;
+  musicAudio.onended = () => (b.textContent = '▶ Listen');
+  musicAudio.play().then(() => (b.textContent = '⏸ Stop')).catch(() => toast('Could not play the track', true));
+});
+
+function fillBulkMusicClients() {
+  const sel = $('#bulkMusicWs');
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">All clients</option>${workspaces.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}<option value="none">Other channels</option>`;
+  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : '';
+}
+$('#bulkMusicWs').addEventListener('focus', fillBulkMusicClients);
+$('#bulkMusicGo').addEventListener('click', async () => {
+  const music = $('#bulkMusic').value;
+  const ws = $('#bulkMusicWs').value;
+  const name = musicTracks.find((t) => t.id === music)?.name;
+  const who = ws ? $('#bulkMusicWs').selectedOptions[0].textContent : 'all clients';
+  const ok = await askConfirm({
+    icon: '🎵',
+    title: music ? `Add "${name}"?` : 'Remove music?',
+    text: music
+      ? `Every scheduled single photo and photo story for ${who} gets this track. They go out as 15-second videos (photos as Reels, stories as video stories).`
+      : `Scheduled posts for ${who} go back to plain photos.`,
+    yes: music ? 'Add music' : 'Remove music',
+  });
+  if (!ok) return;
+  const r = await apiFetch('/api/posts/music', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ music, workspaceId: ws || undefined }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(j.error || 'Failed', true);
+  $('#bulkMusicNote').textContent = music ? `🎵 "${name}" is on ${j.updated} posts.` : `Music removed from ${j.updated} posts.`;
+  toast(music ? `Music added to ${j.updated} posts` : `Music removed from ${j.updated} posts`);
+  loadJobs();
+});
+loadMusic();

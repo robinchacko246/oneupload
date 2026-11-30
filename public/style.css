@@ -1498,3 +1498,7 @@ html[data-theme="dark"] .verify-bar { background: rgba(249, 115, 22, 0.12); bord
 .steps-list li.done .tickmark { background: var(--ok); border-color: var(--ok); }
 .steps-list li.done b { text-decoration: line-through; color: var(--muted); }
 .pay-row { grid-template-columns: 120px 1fr auto auto; align-items: center; }
+/* Music picker rows */
+.music-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.music-row select.text { flex: 1 1 200px; width: auto; }
+.music-tag { font-size: 11px; font-weight: 600; color: var(--accent, #f97316); }

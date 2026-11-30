@@ -17,7 +17,8 @@ import { isR2Url, r2Del, r2Get, r2GetUrl, r2List, r2On, r2Put, r2PutUrl } from '
 import { getAnalytics } from './analytics.js';
 import { mcpHandler } from './mcp.js';
 import { aiConfigured, writeCaption } from './ai.js';
-import { canWatermarkVideo, makeThumb, watermarkVideo } from './watermark.js';
+import { canWatermarkVideo, makeThumb, photoToMusicVideo, watermarkVideo } from './watermark.js';
+import { MUSIC_TRACKS } from './musicTracks.js';
 import { notifyConfigured, sendEmail, sendHtmlEmail } from './notify.js';
 import { sendPush, vapidKeys } from './push.js';
 import { EXTRA_PRICE, PLANS, TRIAL, addAddon, billingConfigured, billingEnforced, cancelSubscription, checkoutSignatureOk, createOrder, createSubscription, deleteAddon, orderSignatureOk, planById, planByRazorpayId, switchPlan, webhookSignatureOk } from './billing.js';
@@ -54,6 +55,20 @@ import {
   uploadToFacebook,
   uploadToInstagram,
 } from './meta.js';
+
+// Built-in music (original tracks made by tools/make_music.py, free to use without credit).
+const MUSIC = MUSIC_TRACKS;
+const musicTrack = (id) => MUSIC.find((t) => t.id === id) || null;
+// The mp3 from public/music; on Vercel that folder is served by the CDN, so it is downloaded once if missing.
+async function musicPath(t) {
+  const local = path.join(config.paths.public, 'music', `${t.id}.mp3`);
+  if (fs.existsSync(local)) return local;
+  const cached = path.join(config.paths.uploads, `music-${t.id}.mp3`);
+  if (!fs.existsSync(cached)) await downloadTo(`${config.baseUrl}${t.file}`, cached);
+  return cached;
+}
+// Music goes on single photos and stories that are one photo (they are posted as a short video).
+const canHaveMusic = (type) => type === 'photo' || type === 'story';
 
 const MAX_VIDEO_BYTES = 300 * 1024 * 1024; // 300 MB (Instagram's limit for Reels)
 const PLATFORMS = ['youtube', 'instagram', 'facebook'];
@@ -585,6 +600,8 @@ function readFields(b) {
     playlist: b.playlistId && b.playlistChannel ? { channelId: String(b.playlistChannel), playlistId: String(b.playlistId) } : null,
     // Cover frame for Reels (milliseconds into the video).
     coverOffset: Math.max(0, Math.round(Number(b.coverOffset) || 0)),
+    // Built-in music track id (photos and stories become a 15-second video with it).
+    music: musicTrack(String(b.music || '')) ? String(b.music) : '',
     // "now" = post right away, "schedule" = post at scheduledAt, "draft" = keep for later.
     mode: ['schedule', 'draft', 'queue'].includes(b.mode) ? b.mode : 'now',
     scheduledAt: b.scheduledAt ? new Date(b.scheduledAt) : null,
@@ -670,7 +687,7 @@ async function createPost(userId, fields, source, fileName, mediaKinds = []) {
     type: fields.type,
     caption: fields.caption,
     fileName,
-    input: { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment, watermark: fields.watermark, locationId: fields.locationId, ytCategory: fields.ytCategory, madeForKids: fields.madeForKids, playlist: fields.playlist, coverOffset: fields.coverOffset },
+    input: { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment, watermark: fields.watermark, locationId: fields.locationId, ytCategory: fields.ytCategory, madeForKids: fields.madeForKids, playlist: fields.playlist, coverOffset: fields.coverOffset, music: fields.music },
     targets,
     mediaSource: later ? source : null, // the video waits in storage until it is posted
   });
@@ -821,7 +838,7 @@ const liveJobs = new Map();
 
 // `only` limits the run to some targets (used by Retry).
 async function runPost(post, input, source, only = null) {
-  const isShort = post.type === 'reel';
+  let isShort = post.type === 'reel';
   const keys = only || Object.keys(post.targets);
   const channels = Object.fromEntries(
     await Promise.all(keys.map(async (k) => [k, db.withSecret(await db.getChannelById(k))])),
@@ -836,6 +853,7 @@ async function runPost(post, input, source, only = null) {
   let tempFile = null;
   const extraTemp = [];
   let wmBlob = null;
+  let musicBlob = null;
   try {
     let filePath = source.path;
     let videoUrl = null;
@@ -877,6 +895,37 @@ async function runPost(post, input, source, only = null) {
       }
     } else if (config.baseUrl.startsWith('https://')) {
       videoUrl = publicMediaUrl(source.name);
+    }
+
+    // Music: a single photo / photo story is posted as a 15-second 9:16 video with the track.
+    const track = musicTrack(input.music);
+    if (track && canHaveMusic(post.type) && items?.length === 1 && items[0].kind === 'image' && source.kind === 'multi') {
+      try {
+        keys.forEach((k) => update(k, { message: 'Adding music' }));
+        const src = source.items[0];
+        const img = path.join(config.paths.uploads, `${post.id}-music.jpg`);
+        if (src.kind === 'blob') await downloadBlob(src.url, img);
+        else fs.copyFileSync(src.path, img);
+        const out = path.join(config.paths.uploads, `${post.id}-music.mp4`);
+        extraTemp.push(img, out);
+        await photoToMusicVideo(img, await musicPath(track), out, { seconds: 15 });
+        musicBlob = r2On
+          ? await r2Put(`uploads/music-${post.id}-${crypto.randomBytes(4).toString('hex')}.mp4`, fs.createReadStream(out), 'video/mp4')
+          : (await withBlobAccess((access) => blobPut(`uploads/music-${post.id}.mp4`, fs.createReadStream(out), { access, contentType: 'video/mp4', addRandomSuffix: true, multipart: true }))).url;
+        const url = await signedBlobUrl(musicBlob);
+        if (post.type === 'story') {
+          items = [{ kind: 'video', url }];
+        } else {
+          // Feed photo -> Reel (Instagram) / short video (Facebook).
+          items = null;
+          filePath = out;
+          videoUrl = url;
+          isShort = true;
+        }
+      } catch (err) {
+        console.error('[music]', err.message);
+        keys.forEach((k) => update(k, { message: 'Music could not be added; posting the photo without it' }));
+      }
     }
 
     // Cover image chosen in the composer.
@@ -1004,6 +1053,7 @@ async function runPost(post, input, source, only = null) {
     if (tempFile) fs.rmSync(tempFile, { force: true });
     extraTemp.forEach((f) => f && fs.rmSync(f, { force: true }));
     if (wmBlob) await mediaDel(wmBlob).catch(() => {});
+    if (musicBlob) await mediaDel(musicBlob).catch(() => {});
     if (!failed) await deleteSourceVideo(source);
   }
 }
@@ -1044,10 +1094,43 @@ function publicPost(p) {
     platforms: p.targets,
     hasVideo: Boolean(p.mediaSource),
     preview: previewOf(p),
-    settings: { ytTitle: i.ytTitle || '', ytDescription: i.ytDescription || '', tags: i.tags || [], privacy: i.privacy || 'public', firstComment: i.firstComment || '' },
+    settings: { ytTitle: i.ytTitle || '', ytDescription: i.ytDescription || '', tags: i.tags || [], privacy: i.privacy || 'public', firstComment: i.firstComment || '', music: i.music || '' },
     canRetry: keptMs < 24 * 60 * 60 * 1000,
   };
 }
+
+// ---------- Music ----------
+app.get('/api/music', (req, res) => res.json({ tracks: MUSIC }));
+
+// Put one track on (or take music off) many waiting posts at once: single photos and photo stories.
+// body: { music: trackId | '', workspaceId?: id | 'none', channelIds?: [ids] }
+app.post(
+  '/api/posts/music',
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const music = String(b.music || '');
+    if (music && !musicTrack(music)) throw httpError(400, 'Unknown music track');
+    let channelIds = null;
+    if (b.workspaceId) {
+      const chans = await db.listChannels(req.userId);
+      channelIds = new Set(chans.filter((c) => (b.workspaceId === 'none' ? !c.workspaceId : c.workspaceId === b.workspaceId)).map((c) => c.id));
+    } else if (Array.isArray(b.channelIds)) channelIds = new Set(b.channelIds.map(String));
+    const posts = (await db.listPosts(req.userId, 5000)).filter(
+      (p) =>
+        ['scheduled', 'draft'].includes(p.status) &&
+        !p.claimedAt &&
+        canHaveMusic(p.type) &&
+        p.mediaSource?.kind === 'multi' &&
+        p.mediaSource.items?.length === 1 &&
+        p.mediaSource.items[0].media === 'image' &&
+        (!channelIds || Object.keys(p.targets).some((k) => channelIds.has(k))),
+    );
+    for (const p of posts) {
+      await db.q(`UPDATE posts SET input = jsonb_set(input, '{music}', to_jsonb($2::text)) WHERE id = $1 AND claimed_at IS NULL`, [p.id, music]);
+    }
+    res.json({ updated: posts.length });
+  }),
+);
 
 // Small JPEG preview of a post's first photo/video. Made once with ffmpeg (which reads only the
 // start of a video), kept in the database and cached by the browser, so lists and calendars
@@ -1375,6 +1458,7 @@ async function editPost(userId, id, b) {
       playlistId: b.playlistId ?? post.input?.playlist?.playlistId,
       playlistChannel: b.playlistChannel ?? post.input?.playlist?.channelId,
       coverOffset: b.coverOffset ?? post.input?.coverOffset,
+      music: b.music ?? post.input?.music,
       mode: b.mode ?? (post.status === 'scheduled' ? 'schedule' : 'draft'),
       scheduledAt: b.scheduledAt ?? post.scheduledAt,
     });
@@ -1387,7 +1471,7 @@ async function editPost(userId, id, b) {
     post.caption = fields.caption;
     post.status = state;
     post.scheduledAt = fields.mode === 'schedule' ? fields.scheduledAt.toISOString() : null;
-    post.input = { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment, watermark: fields.watermark, locationId: fields.locationId, ytCategory: fields.ytCategory, madeForKids: fields.madeForKids, playlist: fields.playlist, coverOffset: fields.coverOffset };
+    post.input = { ytTitle: fields.ytTitle, ytDescription: fields.ytDescription, tags: fields.tags, privacy: fields.privacy, firstComment: fields.firstComment, watermark: fields.watermark, locationId: fields.locationId, ytCategory: fields.ytCategory, madeForKids: fields.madeForKids, playlist: fields.playlist, coverOffset: fields.coverOffset, music: fields.music };
     post.claimedAt = null;
     return publicPost(await db.savePost(post));
 }
