@@ -1117,11 +1117,13 @@ const EDIT_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>';
 
 // Small preview of the photo/video a post will publish (stored media, via the server).
+// A small JPEG made on the server, never the full video (that used up the storage transfer limit).
 function mediaInner(j) {
-  const src = api(`/api/jobs/${encodeURIComponent(j.id)}/media`);
-  return j.preview.kind === 'image'
-    ? `<img src="${src}" alt="" loading="lazy" />`
-    : `<video src="${src}#t=0.5" muted playsinline preload="metadata"></video><span class="vb">▶</span>`;
+  const src = api(`/api/jobs/${encodeURIComponent(j.id)}/thumb?v=${encodeURIComponent(j.preview.v || '')}`);
+  const icon = j.preview.kind === 'image' ? '🖼️' : '🎬';
+  return `<img src="${src}" alt="" loading="lazy" decoding="async" onerror="this.replaceWith(Object.assign(document.createElement('i'),{className:'thumb-ph',textContent:'${icon}'}))" />${
+    j.preview.kind === 'image' ? '' : '<span class="vb">▶</span>'
+  }`;
 }
 function mediaThumb(j) {
   if (!j.preview) return `<span class="qthumb empty">${j.type === 'photo' || j.type === 'carousel' ? '🖼️' : '🎬'}</span>`;

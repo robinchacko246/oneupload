@@ -16,7 +16,7 @@ import { blobAccess, useBlob, withBlobAccess } from './store.js';
 import { getAnalytics } from './analytics.js';
 import { mcpHandler } from './mcp.js';
 import { aiConfigured, writeCaption } from './ai.js';
-import { canWatermarkVideo, watermarkVideo } from './watermark.js';
+import { canWatermarkVideo, makeThumb, watermarkVideo } from './watermark.js';
 import { notifyConfigured, sendEmail, sendHtmlEmail } from './notify.js';
 import { sendPush, vapidKeys } from './push.js';
 import { EXTRA_PRICE, PLANS, TRIAL, addAddon, billingConfigured, billingEnforced, cancelSubscription, checkoutSignatureOk, createOrder, createSubscription, deleteAddon, orderSignatureOk, planById, planByRazorpayId, switchPlan, webhookSignatureOk } from './billing.js';
@@ -981,9 +981,16 @@ function firstMedia(p) {
   if (src.kind === 'ig' || src.kind === 'igpost') return { ...src, media: 'image' }; // shown with Instagram's cover image
   return { ...src, media: src.media || 'video' };
 }
+const mediaKey = (m) => (m ? String(m.url || m.path || m.mediaId || m.name || '') : '');
 function previewOf(p) {
   const m = firstMedia(p);
-  return m ? { kind: m.media === 'image' ? 'image' : 'video', count: p.mediaSource?.items?.length || p.retrySource?.items?.length || 1 } : null;
+  return m
+    ? {
+        kind: m.media === 'image' ? 'image' : 'video',
+        count: p.mediaSource?.items?.length || p.retrySource?.items?.length || 1,
+        v: crypto.createHash('sha1').update(mediaKey(m)).digest('hex').slice(0, 10),
+      }
+    : null;
 }
 
 function publicPost(p) {
@@ -1006,7 +1013,65 @@ function publicPost(p) {
   };
 }
 
-// Thumbnail source: sends the browser to a short-lived link to the stored photo/video.
+// Small JPEG preview of a post's first photo/video. Made once with ffmpeg (which reads only the
+// start of a video), kept in the database and cached by the browser, so lists and calendars
+// never download whole videos from storage.
+const thumbJobs = new Map();
+let thumbRunning = 0;
+const thumbWaiters = [];
+async function thumbSlot(fn) {
+  if (thumbRunning >= 3) await new Promise((r) => thumbWaiters.push(r));
+  thumbRunning++;
+  try {
+    return await fn();
+  } finally {
+    thumbRunning--;
+    thumbWaiters.shift()?.();
+  }
+}
+async function thumbFor(post, m) {
+  const key = mediaKey(m);
+  const saved = await db.getThumb(post.id, key);
+  if (saved) return saved;
+  const job = `${post.id}:${key}`;
+  if (!thumbJobs.has(job)) {
+    thumbJobs.set(
+      job,
+      thumbSlot(async () => {
+        const input = m.kind === 'blob' ? await signedBlobUrl(m.url) : m.path;
+        const buf = await makeThumb(input, { video: m.media !== 'image' });
+        await db.saveThumb(post.id, key, buf);
+        return buf;
+      }).finally(() => thumbJobs.delete(job)),
+    );
+  }
+  return thumbJobs.get(job);
+}
+
+app.get(
+  '/api/jobs/:id/thumb',
+  asyncRoute(async (req, res) => {
+    const post = await db.getPost(req.userId, req.params.id);
+    const m = post && firstMedia(post);
+    if (!m) return res.status(404).end();
+    if (m.kind === 'ig' || m.kind === 'igpost') {
+      const info = await igSourceMedia(req.userId, m, 'thumbnail_url,media_url,media_type').catch(() => null);
+      const url = info?.thumbnail_url || (info?.media_type !== 'VIDEO' ? info?.media_url : null);
+      res.set('Cache-Control', 'private, max-age=3000');
+      return url ? res.redirect(302, url) : res.status(404).end();
+    }
+    if (m.kind !== 'blob' && !(m.kind === 'file' && m.path && fs.existsSync(m.path))) return res.status(404).end();
+    const buf = await thumbFor(post, m).catch((err) => {
+      console.error('Thumbnail failed', post.id, err.message);
+      return null;
+    });
+    if (!buf) return res.status(404).end();
+    res.set('Cache-Control', 'private, max-age=2592000, immutable');
+    res.type('image/jpeg').send(buf);
+  }),
+);
+
+// Full photo/video (not used for thumbnails: those come from /thumb).
 app.get(
   '/api/jobs/:id/media',
   asyncRoute(async (req, res) => {

@@ -33,3 +33,24 @@ export function watermarkVideo(input, logo, output, { position = 'br', size = 0.
     p.on('close', (code) => (code === 0 ? resolve(output) : reject(new Error(`Adding the logo failed: ${err.split('\n').filter(Boolean).slice(-2).join(' ')}`))));
   });
 }
+
+// A small JPEG preview (about 20–40 KB) of a photo or video, read from a file path or URL.
+// ffmpeg reads only the start of a video over HTTP, so making a preview costs little transfer.
+export function makeThumb(input, { video = true, width = 360 } = {}) {
+  if (!canWatermarkVideo()) return Promise.reject(new Error('ffmpeg is not available on this server'));
+  const args = ['-v', 'error', ...(video ? ['-ss', '0.5'] : []), '-i', input, '-frames:v', '1', '-vf', `scale='min(${width},iw)':-2`, '-q:v', '6', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'];
+  return new Promise((resolve, reject) => {
+    const p = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const out = [];
+    let err = '';
+    const timer = setTimeout(() => p.kill('SIGKILL'), 25000);
+    p.stdout.on('data', (d) => out.push(d));
+    p.stderr.on('data', (d) => (err = (err + d).slice(-1000)));
+    p.on('error', reject);
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      const buf = Buffer.concat(out);
+      code === 0 && buf.length ? resolve(buf) : reject(new Error(`Preview failed: ${err.trim().split('\n').pop() || code}`));
+    });
+  });
+}

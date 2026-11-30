@@ -1181,6 +1181,7 @@ textarea:focus, input.text:focus, select.text:focus { border-color: var(--accent
 .qthumb.tall { width: 54px; height: 96px; }
 .qthumb img, .qthumb video, .pcard .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .qthumb .vb, .pcard .thumb .vb { position: absolute; inset: auto 4px 4px auto; font-size: 10px; background: rgba(0, 0, 0, 0.6); color: #fff; border-radius: 6px; padding: 1px 5px; }
+.qthumb .thumb-ph, .pcard .thumb .thumb-ph { width: 100%; height: 100%; display: grid; place-items: center; font-style: normal; font-size: 18px; background: var(--soft, rgba(127,127,127,0.12)); }
 .pcard .thumb { position: relative; }
 .pcard .thumb.tall { aspect-ratio: 9 / 16; width: 110px; }
 .qthumb .qn { position: absolute; top: 4px; right: 4px; font-size: 11px; font-weight: 700; background: rgba(0, 0, 0, 0.65); color: #fff; border-radius: 6px; padding: 0 5px; }

@@ -106,6 +106,13 @@ export function ensureSchema() {
         removed_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (user_id, platform, external_id)
       )`,
+      // Small JPEG previews of a post's first photo/video, so the app never loads full videos for thumbnails.
+      `CREATE TABLE IF NOT EXISTS post_thumbs (
+        post_id text PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+        src text NOT NULL,
+        jpeg text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
       // Team: other users who work in an owner's account (role editor = drafts only, admin = everything but team/billing).
       `CREATE TABLE IF NOT EXISTS team_members (
         user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -270,6 +277,19 @@ export async function upsertChannel(userId, { platform, externalId, name, userna
 
 export async function updateChannelSecret(id, secret) {
   await q('UPDATE channels SET secret = $2 WHERE id = $1', [id, encrypt(secret)]);
+}
+
+export async function getThumb(postId, src) {
+  const [r] = await q('SELECT jpeg FROM post_thumbs WHERE post_id = $1 AND src = $2', [postId, src]);
+  return r ? Buffer.from(r.jpeg, 'base64') : null;
+}
+
+export async function saveThumb(postId, src, buf) {
+  await q(
+    `INSERT INTO post_thumbs (post_id, src, jpeg) VALUES ($1, $2, $3)
+     ON CONFLICT (post_id) DO UPDATE SET src = EXCLUDED.src, jpeg = EXCLUDED.jpeg, created_at = now()`,
+    [postId, src, buf.toString('base64')],
+  );
 }
 
 export async function deleteChannel(userId, id) {
