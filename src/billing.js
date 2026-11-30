@@ -5,11 +5,12 @@
 import crypto from 'node:crypto';
 
 export const PLANS = [
-  { id: 'starter', name: 'Starter', price: 499, channels: 5, env: 'RAZORPAY_PLAN_STARTER' },
-  { id: 'pro', name: 'Pro', price: 999, channels: 15, env: 'RAZORPAY_PLAN_PRO' },
-  { id: 'agency', name: 'Agency', price: 2499, channels: 50, env: 'RAZORPAY_PLAN_AGENCY' },
+  { id: 'starter', name: 'Starter', price: 499, channels: 5, storageGb: 2, env: 'RAZORPAY_PLAN_STARTER' },
+  { id: 'pro', name: 'Pro', price: 999, channels: 15, storageGb: 5, env: 'RAZORPAY_PLAN_PRO' },
+  { id: 'agency', name: 'Agency', price: 2499, channels: 50, storageGb: 15, env: 'RAZORPAY_PLAN_AGENCY' },
 ];
-export const TRIAL = { days: 14, channels: 5 };
+// storageGb: room for files of posts still waiting to go out (posted media is deleted right away).
+export const TRIAL = { days: 14, channels: 5, storageGb: 1 };
 
 export const billingConfigured = () => Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
 export const billingEnforced = () => process.env.BILLING_ON === '1';

@@ -113,6 +113,14 @@ export function ensureSchema() {
         jpeg text NOT NULL,
         created_at timestamptz NOT NULL DEFAULT now()
       )`,
+      // Files each account put in R2 (for the per-plan storage limit). Rows go when the file is deleted.
+      `CREATE TABLE IF NOT EXISTS r2_uploads (
+        key text PRIMARY KEY,
+        user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        size bigint NOT NULL DEFAULT 0,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`,
+      'CREATE INDEX IF NOT EXISTS r2_uploads_user ON r2_uploads (user_id)',
       // Team: other users who work in an owner's account (role editor = drafts only, admin = everything but team/billing).
       `CREATE TABLE IF NOT EXISTS team_members (
         user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -277,6 +285,29 @@ export async function upsertChannel(userId, { platform, externalId, name, userna
 
 export async function updateChannelSecret(id, secret) {
   await q('UPDATE channels SET secret = $2 WHERE id = $1', [id, encrypt(secret)]);
+}
+
+export async function addUpload(userId, key, size) {
+  await q(
+    `INSERT INTO r2_uploads (key, user_id, size) VALUES ($1, $2, $3)
+     ON CONFLICT (key) DO UPDATE SET size = EXCLUDED.size`,
+    [key, userId, Math.max(0, Math.round(Number(size) || 0))],
+  );
+}
+
+export async function forgetUploads(keys) {
+  if (keys.length) await q('DELETE FROM r2_uploads WHERE key = ANY($1)', [keys]);
+}
+
+export async function storageUsed(userId) {
+  const [r] = await q('SELECT COALESCE(SUM(size), 0)::bigint AS n FROM r2_uploads WHERE user_id = $1', [userId]);
+  return Number(r.n);
+}
+
+// Rows older than a day whose file is not in R2 (upload links that were never used, files removed elsewhere).
+export async function forgetMissingUploads(existingKeys) {
+  const rows = await q(`DELETE FROM r2_uploads WHERE created_at < now() - interval '1 day' AND NOT (key = ANY($1)) RETURNING key`, [existingKeys]);
+  return rows.length;
 }
 
 export async function getThumb(postId, src) {

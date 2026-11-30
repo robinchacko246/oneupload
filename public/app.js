@@ -3284,6 +3284,7 @@ async function loadPlan(arg) {
 
   const notes = [];
   if (b.channels != null) notes.push(tr(`${b.used} / ${b.channels} channels ഉപയോഗിക്കുന്നു.`, `${b.used} of ${b.channels} channels used.`));
+  if (b.storageBytes != null) notes.push(`Storage: ${mb(b.storageUsed || 0)} of ${mb(b.storageBytes)} used.`);
   if (b.pendingPlan) notes.push(tr(`${fmtD(b.currentEnd)} മുതൽ ${planName(b.pendingPlan)} plan-ലേക്ക് മാറും (channels ഇപ്പോൾ തന്നെ കിട്ടും).`, `Switching to ${planName(b.pendingPlan)} on ${fmtD(b.currentEnd)} (its channels are yours already).`));
   if (b.cancelAtEnd) notes.push(tr(`${fmtD(b.currentEnd)}-ന് plan അവസാനിക്കും.`, `The plan ends on ${fmtD(b.currentEnd)}.`));
   else if (b.plan && b.currentEnd) notes.push(tr(`അടുത്ത bill: ${fmtD(b.currentEnd)} · ${inr(b.monthly)}.`, `Next bill: ${fmtD(b.currentEnd)} · ${inr(b.monthly)}.`));
@@ -3309,7 +3310,7 @@ async function loadPlan(arg) {
         return `<div class="plan ${current ? 'on' : ''} ${hl}">
           <b>${esc(p.name)}</b>
           <div class="price">${inr(p.price)}<small>/${tr('മാസം', 'month')}</small></div>
-          <small>${p.channels} channels ${tr('ഉൾപ്പെടെ', 'included')} · +${inr(b.extraPrice)}/${tr('അധിക channel', 'extra channel')}</small>
+          <small>${p.channels} channels ${tr('ഉൾപ്പെടെ', 'included')} · ${p.storageGb} GB storage · +${inr(b.extraPrice)}/${tr('അധിക channel', 'extra channel')}</small>
           ${current ? `<span class="tag">${tr('ഇപ്പോഴത്തെ plan', 'Current plan')}</span>` : pending ? `<span class="tag">${tr('മാറുന്നു', 'Switching')} · ${fmtD(b.currentEnd)}</span>` : `<button class="btn small ${hl ? 'btn-primary' : ''}" data-plan="${p.id}" ${!canPay || !p.ready ? 'disabled' : ''}>${label}</button>`}
         </div>`;
       })
@@ -3662,6 +3663,11 @@ async function loadStorage() {
   const s = await apiFetch('/api/storage').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   card.hidden = !s;
   if (!s) return;
+  const m = s.mine || { bytes: 0, limit: null };
+  $('#storMineBar').style.width = `${m.limit ? Math.min(100, (m.bytes / m.limit) * 100).toFixed(1) : 0}%`;
+  $('#storMineText').textContent = m.limit ? `${mb(m.bytes)} of ${mb(m.limit)} used by posts waiting to go out` : `${mb(m.bytes)} used · no limit on your account`;
+  $('#storOwner').hidden = $('#storCleanRow').hidden = !s.owner;
+  if (!s.owner) return;
   const pct = s.limit ? Math.min(100, (s.bytes / s.limit) * 100) : 0;
   $('#storBar').style.width = `${pct.toFixed(1)}%`;
   $('#storText').textContent = `${mb(s.bytes)} / ${mb(s.limit)} · ${s.files} ${tr('files', 'files')}`;

@@ -13,7 +13,7 @@ import { config } from './config.js';
 import * as db from './db.js';
 import { hashPassword, hmac, safeEqual, verifyPassword } from './secure.js';
 import { blobAccess, useBlob, withBlobAccess } from './store.js';
-import { isR2Url, r2Del, r2Get, r2GetUrl, r2List, r2On, r2Put, r2PutUrl } from './media.js';
+import { isR2Url, r2Del, r2Get, r2GetUrl, r2Key, r2List, r2On, r2Put, r2PutUrl } from './media.js';
 import { getAnalytics } from './analytics.js';
 import { mcpHandler } from './mcp.js';
 import { aiConfigured, writeCaption } from './ai.js';
@@ -526,7 +526,9 @@ app.post(
     if (!UPLOAD_TYPES.test(type)) throw httpError(400, 'Please choose a video or photo');
     if (!(size > 0) || size > MAX_VIDEO_BYTES) throw httpError(400, 'The file is too big (300 MB at most)');
     const name = String(b.name || 'file').replace(/[^\w.\-]+/g, '_').slice(-80) || 'file';
+    await needStorage(req.userId, size);
     const key = `${folder}/${Date.now()}-${crypto.randomBytes(8).toString('hex')}-${name}`;
+    await db.addUpload(req.userId, key, size);
     res.json({ url: `r2:${key}`, putUrl: await r2PutUrl(key, type, size) });
   }),
 );
@@ -784,6 +786,14 @@ async function publicUrlFor(item) {
   throw new Error('Photo posts need the app to be online (Vercel), so Instagram can fetch the photos');
 }
 
+// Deletes R2 files and their rows in the per-account storage count.
+async function deleteR2(urls) {
+  const list = [].concat(urls).filter(isR2Url);
+  if (!list.length) return;
+  await r2Del(list);
+  await db.forgetUploads(list.map(r2Key)).catch((err) => console.error('[storage] forget', err.message));
+}
+
 // Stored file (R2 or Vercel Blob) as { stream, contentType }, or null.
 async function mediaGet(url) {
   if (isR2Url(url)) return r2Get(url);
@@ -792,7 +802,7 @@ async function mediaGet(url) {
 }
 async function mediaDel(url) {
   if (!url) return;
-  if (isR2Url(url)) return r2Del([url]);
+  if (isR2Url(url)) return deleteR2([url]);
   return blobDel(url);
 }
 
@@ -1036,6 +1046,18 @@ async function runPost(post, input, source, only = null) {
     // Errors that look temporary get up to 2 automatic retries (10 and 20 minutes later).
     for (const k of keys) {
       const t = post.targets[k];
+      // YouTube's daily quota (shared by all One Upload accounts) is used up: try again after it resets.
+      if (t.state === 'error' && t.platform === 'youtube' && isYouTubeQuota(t.message) && (t.quotaRetries || 0) < 3) {
+        const at = nextYouTubeReset();
+        post.targets[k] = {
+          ...t,
+          quotaRetries: (t.quotaRetries || 0) + 1,
+          retryAt: at.toISOString(),
+          message: `YouTube's daily upload limit is used up · trying again automatically at ${at.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })} IST`,
+        };
+        await db.patchTarget(post.id, k, post.targets[k]).catch(() => {});
+        continue;
+      }
       if (t.state !== 'error' || !looksTemporary(t.message) || (t.autoRetries || 0) >= 2) continue;
       const n = (t.autoRetries || 0) + 1;
       post.targets[k] = { ...t, autoRetries: n, retryAt: new Date(Date.now() + n * 10 * 60 * 1000).toISOString(), message: `${t.message} · trying again automatically in ${n * 10} minutes` };
@@ -1334,7 +1356,7 @@ function directMediaUrl(raw) {
 const EXT_TYPES = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
 
 // Downloads one link into our storage (Blob on Vercel, the uploads folder locally).
-async function importMedia(link) {
+async function importMedia(link, userId = null) {
   const url = directMediaUrl(link);
   const res = await fetch(url, { redirect: 'follow', headers: { 'user-agent': 'OneUpload/1.0' } });
   if (!res.ok || !res.body) throw httpError(400, `Could not download ${link} (HTTP ${res.status})`);
@@ -1363,7 +1385,9 @@ async function importMedia(link) {
   const media = type.startsWith('video/') ? 'video' : 'image';
   const stored = `${crypto.randomBytes(8).toString('hex')}${ext}`;
   if (r2On) {
+    if (userId) await needStorage(userId, size);
     const url = await r2Put(`uploads/link-${stored}`, limited, type);
+    if (userId) await db.addUpload(userId, `uploads/link-${stored}`, seen).catch(() => {});
     return { kind: 'blob', url, media, name: fileName };
   }
   if (useBlob) {
@@ -1389,7 +1413,7 @@ async function createPostFromUrls(userId, o) {
   }
   const items = [];
   try {
-    for (const link of links) items.push(await importMedia(link));
+    for (const link of links) items.push(await importMedia(link, userId));
     const videos = items.filter((i) => i.media === 'video');
     let type = o.type;
     if (!type) type = items.length > 1 ? 'carousel' : videos.length ? 'reel' : 'photo';
@@ -1538,6 +1562,20 @@ async function runDuePosts() {
     waitUntil(runPost(post, inputFromPost(post), post.retrySource, keys).catch((err) => console.error('[retry]', err)));
   }
   return due.length + retries.length;
+}
+
+// YouTube Data API quota (10,000 units a day per Google project; an upload costs about 1,600).
+const isYouTubeQuota = (msg) => /exceeded your .{0,80}quota|quotaExceeded|dailyLimitExceeded|quota.{0,20}exceeded/i.test(String(msg || ''));
+// The quota resets at midnight Pacific time; 10 minutes after that.
+function nextYouTubeReset(from = new Date()) {
+  const fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
+  let t = new Date(Math.ceil(from.getTime() / 300000) * 300000);
+  for (let i = 0; i < 300; i++) {
+    const [h, m] = fmt.format(t).split(':').map(Number);
+    if (h === 0 && m < 5) break;
+    t = new Date(t.getTime() + 300000);
+  }
+  return new Date(t.getTime() + 10 * 60 * 1000);
 }
 
 const looksTemporary = (msg) =>
@@ -2440,6 +2478,7 @@ async function planOf(userId) {
   const free = Boolean(user?.isOwner) || !billingEnforced();
   // An upgrade gives its channels straight away; the new price starts on the next billing date.
   const included = plan ? Math.max(plan.channels, pending?.channels || 0) : inTrial ? TRIAL.channels : 0;
+  const storageGb = plan ? Math.max(plan.storageGb, pending?.storageGb || 0) : inTrial ? TRIAL.storageGb : 0;
   return {
     free,
     plan: plan?.id || null,
@@ -2449,6 +2488,7 @@ async function planOf(userId) {
     included,
     extraChannels: extra,
     channels: free ? Infinity : included + extra,
+    storageBytes: free ? Infinity : storageGb * 1024 ** 3,
     monthly: plan ? (pending || plan).price + extra * EXTRA_PRICE : 0,
     subscriptionId: b.subscriptionId || null,
     currentEnd: b.currentEnd || null,
@@ -2457,6 +2497,22 @@ async function planOf(userId) {
     _b: b,
   };
 }
+// Storage for files of waiting posts, per plan (posted media is deleted, so this frees up by itself).
+const gb = (n) => `${(n / 1024 ** 3).toFixed(n < 1024 ** 3 ? 2 : 1)} GB`;
+async function needStorage(userId, bytes) {
+  const p = await planOf(userId);
+  if (p.free) return;
+  const used = await db.storageUsed(userId);
+  if (used + bytes > p.storageBytes) {
+    throw httpError(
+      400,
+      p.storageBytes
+        ? `Storage is full: ${gb(used)} of ${gb(p.storageBytes)} is used by posts waiting to go out. Media is deleted after posting, so this frees up as posts go out. Delete some scheduled posts or move to a bigger plan.`
+        : 'Your trial has ended. Choose a plan on the Plan page to upload.',
+    );
+  }
+}
+
 async function needRoom(userId, n) {
   const p = await planOf(userId);
   if (p.free) return;
@@ -2489,6 +2545,8 @@ const billingOut = async (userId) => {
   return {
     ...p,
     channels: Number.isFinite(p.channels) ? p.channels : null,
+    storageBytes: Number.isFinite(p.storageBytes) ? p.storageBytes : null,
+    storageUsed: await db.storageUsed(userId).catch(() => 0),
     used: (await db.listChannels(userId)).length,
     trialDays: TRIAL.days,
     trialChannels: TRIAL.channels,
@@ -3006,6 +3064,11 @@ async function cleanupStorage({ dry = false } = {}) {
   }
   const urls = (await db.sourcesInUse()).flatMap(sourceUrls);
   const out = { expired, orphans: 0, orphanMB: 0, kept: 0, totalFiles: 0, totalMB: 0, dry, stores: {} };
+  // Previews of posts that are out (and kept for no retry) are never shown again.
+  if (!dry) {
+    const gone = await db.q(`DELETE FROM post_thumbs t USING posts p WHERE p.id = t.post_id AND p.status = 'posted' AND p.retry_source IS NULL RETURNING t.post_id`).catch(() => []);
+    out.thumbsRemoved = gone.length;
+  }
   const mb = (n) => Math.round(n / 1048576);
   for (const store of activeStores()) {
     try {
@@ -3018,7 +3081,10 @@ async function cleanupStorage({ dry = false } = {}) {
       const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
       const orphans = files.filter((f) => !inUse.has(f.id) && new Date(f.uploadedAt).getTime() < dayAgo);
       if (!dry) {
-        if (store === 'r2') await r2Del(orphans.map((f) => f.url));
+        if (store === 'r2') {
+          await deleteR2(orphans.map((f) => f.url));
+          out.forgotten = await db.forgetMissingUploads(files.map((f) => r2Key(f.url))).catch(() => 0);
+        }
         else for (let i = 0; i < orphans.length; i += 100) await blobDel(orphans.slice(i, i + 100).map((f) => f.url));
       }
       out.orphans += orphans.length;
@@ -3071,7 +3137,7 @@ async function moveOldMediaToR2() {
         [r.id, JSON.stringify(next), JSON.stringify(r.media_source)],
       );
       if (done.length) await Promise.all(old.map((u) => blobDel(u).catch(() => {})));
-      else await r2Del(sourceUrls(next).filter(isR2Url)).catch(() => {}); // post changed meanwhile: drop the copies
+      else await deleteR2(sourceUrls(next).filter(isR2Url)).catch(() => {}); // post changed meanwhile: drop the copies
     }
     const logos = await db.q(`SELECT id, user_id, brand FROM workspaces WHERE brand->>'logoUrl' LIKE '%blob.vercel-storage.com%' LIMIT 5`);
     for (const w of logos) {
@@ -3103,11 +3169,13 @@ app.get(
   '/api/storage',
   asyncRoute(async (req, res) => {
     const me = await db.getUser(req.userId);
-    if (!me?.isOwner) return res.status(403).json({ error: 'Owner only' });
-    if (!activeStores().length) return res.json({ bytes: 0, files: 0, limit: 0 });
+    const p = await planOf(req.userId);
+    const mine = { bytes: await db.storageUsed(req.userId).catch(() => 0), limit: Number.isFinite(p.storageBytes) ? p.storageBytes : null };
+    if (!me?.isOwner) return res.json({ mine });
+    if (!activeStores().length) return res.json({ mine, owner: true, bytes: 0, files: 0, limit: 0 });
     const store = activeStores()[0];
     const files = await listUploads(store);
-    res.json({ bytes: files.reduce((n, f) => n + f.size, 0), files: files.length, limit: (store === 'r2' ? 10 : 1) * 1024 ** 3, store });
+    res.json({ mine, owner: true, bytes: files.reduce((n, f) => n + f.size, 0), files: files.length, limit: (store === 'r2' ? 10 : 1) * 1024 ** 3, store });
   }),
 );
 

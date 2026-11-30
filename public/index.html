@@ -469,10 +469,16 @@
     </section>
     <section data-stab="connections" class="card" id="storageCard" hidden>
       <div class="card-title"><h2>Storage</h2><span class="ml" id="storName">Media</span></div>
-      <div class="meter"><i id="storBar"></i></div>
-      <p class="muted" id="storText"></p>
-      <p class="muted" data-en="Posted media is deleted automatically. Failed posts keep theirs for 24 hours (for Retry); leftovers are cleaned every hour.">Post ആയ media തനിയെ delete ആകും. Fail ആയവ 24 മണിക്കൂർ (Retry-ക്ക്) സൂക്ഷിക്കും; ബാക്കിയുള്ളവ മണിക്കൂറിൽ ഒരിക്കൽ വൃത്തിയാക്കും.</p>
-      <div class="actions" style="justify-content:flex-start"><button type="button" class="btn" id="storClean" data-en="Clean up now">ഇപ്പോൾ വൃത്തിയാക്കൂ</button></div>
+      <p class="label" style="margin:0 0 6px">Your storage</p>
+      <div class="meter"><i id="storMineBar"></i></div>
+      <p class="muted" id="storMineText"></p>
+      <div id="storOwner" hidden>
+        <p class="label" style="margin:14px 0 6px">Whole store (all accounts · owner only)</p>
+        <div class="meter"><i id="storBar"></i></div>
+        <p class="muted" id="storText"></p>
+      </div>
+      <p class="muted" data-en="Storage holds the files of posts waiting to go out. Posted media is deleted automatically; failed posts keep theirs for 24 hours (for Retry); leftovers are cleaned every hour.">Post ആയ media തനിയെ delete ആകും. Fail ആയവ 24 മണിക്കൂർ (Retry-ക്ക്) സൂക്ഷിക്കും; ബാക്കിയുള്ളവ മണിക്കൂറിൽ ഒരിക്കൽ വൃത്തിയാക്കും.</p>
+      <div class="actions" style="justify-content:flex-start" id="storCleanRow" hidden><button type="button" class="btn" id="storClean" data-en="Clean up now">ഇപ്പോൾ വൃത്തിയാക്കൂ</button></div>
     </section>
   </main>
 
