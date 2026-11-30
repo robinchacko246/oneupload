@@ -666,6 +666,7 @@ function inputFromPost(post) {
     madeForKids: Boolean(i.madeForKids),
     playlist: i.playlist || null,
     coverOffset: i.coverOffset || 0,
+    music: i.music || '',
   };
 }
 
@@ -854,6 +855,7 @@ async function runPost(post, input, source, only = null) {
   const extraTemp = [];
   let wmBlob = null;
   let musicBlob = null;
+  let musicNote = '';
   try {
     let filePath = source.path;
     let videoUrl = null;
@@ -913,6 +915,7 @@ async function runPost(post, input, source, only = null) {
           ? await r2Put(`uploads/music-${post.id}-${crypto.randomBytes(4).toString('hex')}.mp4`, fs.createReadStream(out), 'video/mp4')
           : (await withBlobAccess((access) => blobPut(`uploads/music-${post.id}.mp4`, fs.createReadStream(out), { access, contentType: 'video/mp4', addRandomSuffix: true, multipart: true }))).url;
         const url = await signedBlobUrl(musicBlob);
+        musicNote = ` · 🎵 ${track.name}`;
         if (post.type === 'story') {
           items = [{ kind: 'video', url }];
         } else {
@@ -924,6 +927,7 @@ async function runPost(post, input, source, only = null) {
         }
       } catch (err) {
         console.error('[music]', err.message);
+        musicNote = ` · music not added: ${err.message}`;
         keys.forEach((k) => update(k, { message: 'Music could not be added; posting the photo without it' }));
       }
     }
@@ -1005,7 +1009,7 @@ async function runPost(post, input, source, only = null) {
         update(key, { state: 'running', message: 'Starting' }, true);
         try {
           const result = await run(key);
-          let message = result.note || 'Posted';
+          let message = (result.note || 'Posted') + musicNote;
           if (post.targets[key].platform === 'youtube' && result.privacy && result.privacy !== input.privacy) {
             message = `Uploaded, but YouTube set it to "${result.privacy}" (unverified Google project). Change it in YouTube Studio.`;
           }
@@ -1101,6 +1105,32 @@ function publicPost(p) {
 
 // ---------- Music ----------
 app.get('/api/music', (req, res) => res.json({ tracks: MUSIC }));
+
+// Preview: makes the 15-second music video for a waiting photo / story and returns a short-lived link.
+app.post(
+  '/api/jobs/:id/music-preview',
+  asyncRoute(async (req, res) => {
+    const post = await db.getPost(req.userId, req.params.id);
+    const track = musicTrack(String(req.body?.music || post?.input?.music || ''));
+    if (!post || !track) throw httpError(400, 'Choose a music track first');
+    const src = post.mediaSource?.kind === 'multi' && post.mediaSource.items?.length === 1 ? post.mediaSource.items[0] : null;
+    if (!canHaveMusic(post.type) || src?.media !== 'image') throw httpError(400, 'Music works on a single photo or a photo story');
+    const img = path.join(config.paths.uploads, `${post.id}-prev.jpg`);
+    const out = path.join(config.paths.uploads, `${post.id}-prev.mp4`);
+    try {
+      if (src.kind === 'blob') await downloadBlob(src.url, img);
+      else fs.copyFileSync(src.path, img);
+      await photoToMusicVideo(img, await musicPath(track), out, { seconds: 15 });
+      const url = r2On
+        ? await r2Put(`uploads/preview-${post.id}-${crypto.randomBytes(4).toString('hex')}.mp4`, fs.createReadStream(out), 'video/mp4')
+        : (await withBlobAccess((access) => blobPut(`uploads/preview-${post.id}.mp4`, fs.createReadStream(out), { access, contentType: 'video/mp4', addRandomSuffix: true, multipart: true }))).url;
+      res.json({ url: await signedBlobUrl(url), track: track.name });
+    } finally {
+      fs.rmSync(img, { force: true });
+      fs.rmSync(out, { force: true });
+    }
+  }),
+);
 
 // Put one track on (or take music off) many waiting posts at once: single photos and photo stories.
 // body: { music: trackId | '', workspaceId?: id | 'none', channelIds?: [ids] }

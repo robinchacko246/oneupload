@@ -729,7 +729,9 @@
         <div class="music-row">
           <select class="text" id="editMusic"><option value="">No music</option></select>
           <button type="button" class="btn small" data-play="#editMusic">▶ Listen</button>
+          <button type="button" class="btn small" id="editMusicPreview">🎬 Preview video</button>
         </div>
+        <video id="editMusicVideo" controls playsinline hidden style="width:180px;border-radius:12px;margin-top:8px"></video>
       </div>
       <div class="group">
         <span class="label">YouTube title <small class="muted" data-en="(empty = first line of the caption)">(ഒഴിച്ചിട്ടാൽ caption-ന്റെ ആദ്യ വരി)</small></span>

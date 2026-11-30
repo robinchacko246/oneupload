@@ -1271,6 +1271,8 @@ function openEditor(job) {
   const musicOk = (job.type === 'photo' || job.type === 'story') && job.preview?.kind === 'image' && (job.preview?.count || 1) === 1 && musicTracks.length;
   $('#editMusicGroup').hidden = !musicOk;
   $('#editMusic').value = job.settings?.music || '';
+  $('#editMusicVideo').hidden = true;
+  $('#editMusicVideo').removeAttribute('src');
   $('#editTitle').textContent = job.status === 'draft' ? 'Edit draft' : 'Edit scheduled post';
   const photo = job.type === 'photo' || job.type === 'carousel';
   $('#editPlatforms').innerHTML = channels.length
@@ -4282,3 +4284,27 @@ $('#bulkMusicGo').addEventListener('click', async () => {
   loadJobs();
 });
 loadMusic();
+
+$('#editMusicPreview').addEventListener('click', async () => {
+  if (!editing) return;
+  const music = $('#editMusic').value;
+  if (!music) return toast('Choose a track first', true);
+  const b = $('#editMusicPreview');
+  b.disabled = true;
+  b.textContent = '⏳ Making video…';
+  try {
+    const r = await apiFetch(`/api/jobs/${encodeURIComponent(editing.id)}/music-preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ music }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Could not make the preview');
+    musicAudio?.pause();
+    const v = $('#editMusicVideo');
+    v.src = j.url;
+    v.hidden = false;
+    v.play().catch(() => {});
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    b.disabled = false;
+    b.textContent = '🎬 Preview video';
+  }
+});
