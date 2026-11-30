@@ -13,6 +13,7 @@ import { config } from './config.js';
 import * as db from './db.js';
 import { hashPassword, hmac, safeEqual, verifyPassword } from './secure.js';
 import { blobAccess, useBlob, withBlobAccess } from './store.js';
+import { isR2Url, r2Del, r2Get, r2GetUrl, r2List, r2On, r2Put, r2PutUrl } from './media.js';
 import { getAnalytics } from './analytics.js';
 import { mcpHandler } from './mcp.js';
 import { aiConfigured, writeCaption } from './ai.js';
@@ -480,14 +481,15 @@ app.get(
       me: actor ? { name: actor.name, email: actor.email, role: req.role, team: user?.name || user?.email, emailVerified: actor.emailVerified } : { role: 'owner', emailVerified: Boolean(user?.emailVerified || user?.isOwner) },
       pushKey: vapidKeys().publicKey,
       channels: channels.map(channelForUi),
-      blobUploads: useBlob,
+      blobUploads: useBlob || r2On,
+      uploadBackend: r2On ? 'r2' : 'blob',
       maxVideoBytes: MAX_VIDEO_BYTES,
       youtubeConfigured: youtubeConfigured(),
       metaConfigured: metaConfigured(),
       aiCaptions: aiConfigured(),
       videoWatermark: canWatermarkVideo(),
       emailAlerts: notifyConfigured(),
-      storageWarning: config.onVercel && !useBlob ? 'No Vercel Blob store is connected, so uploads will not work.' : null,
+      storageWarning: config.onVercel && !useBlob && !r2On ? 'No file storage is connected, so uploads will not work.' : null,
     });
   }),
 );
@@ -495,6 +497,24 @@ app.get(
 // =====================================================================
 //  Uploading & posting
 // =====================================================================
+
+// 1a) With Cloudflare R2 the browser PUTs each file straight to R2 with a signed link.
+const UPLOAD_TYPES = /^(video\/[\w.+-]+|image\/(jpeg|png|webp))$/;
+app.post(
+  '/api/r2-upload',
+  asyncRoute(async (req, res) => {
+    if (!r2On) return res.status(400).json({ error: 'R2 uploads are not enabled' });
+    const b = req.body || {};
+    const folder = b.folder === 'brand' ? 'brand' : 'uploads';
+    const type = String(b.type || '');
+    const size = Number(b.size);
+    if (!UPLOAD_TYPES.test(type)) throw httpError(400, 'Please choose a video or photo');
+    if (!(size > 0) || size > MAX_VIDEO_BYTES) throw httpError(400, 'The file is too big (300 MB at most)');
+    const name = String(b.name || 'file').replace(/[^\w.\-]+/g, '_').slice(-80) || 'file';
+    const key = `${folder}/${Date.now()}-${crypto.randomBytes(8).toString('hex')}-${name}`;
+    res.json({ url: `r2:${key}`, putUrl: await r2PutUrl(key, type, size) });
+  }),
+);
 
 // 1) On Vercel the browser uploads files straight to Vercel Blob (Vercel only accepts 4.5 MB per request).
 app.post(
@@ -668,6 +688,7 @@ async function startPost(req, res, fields, source, fileName, mediaKinds = []) {
 }
 
 const isBlobUrl = (u) => {
+  if (isR2Url(u)) return /^r2:(uploads|brand)\/[\w.\-]+$/.test(u);
   try {
     return new URL(String(u)).hostname.endsWith('.blob.vercel-storage.com');
   } catch {
@@ -682,7 +703,7 @@ app.post('/api/upload', (req, res) => {
   if (req.is('application/json')) {
     const b = req.body || {};
     const fields = readFields(b);
-    if (!useBlob) return res.status(400).json({ error: 'Blob uploads are not enabled' });
+    if (!useBlob && !r2On) return res.status(400).json({ error: 'Uploads are not enabled' });
     if (Array.isArray(b.media)) {
       const items = b.media.slice(0, 10).map((m) => ({
         kind: 'blob',
@@ -729,6 +750,7 @@ app.post('/api/upload', (req, res) => {
 // ---------- running a post ----------
 
 async function signedBlobUrl(url) {
+  if (isR2Url(url)) return r2GetUrl(url);
   if (blobAccess === 'public') return url;
   const pathname = decodeURIComponent(new URL(url).pathname.replace(/^\//, ''));
   const validUntil = Date.now() + 2 * 60 * 60 * 1000;
@@ -744,8 +766,20 @@ async function publicUrlFor(item) {
   throw new Error('Photo posts need the app to be online (Vercel), so Instagram can fetch the photos');
 }
 
+// Stored file (R2 or Vercel Blob) as { stream, contentType }, or null.
+async function mediaGet(url) {
+  if (isR2Url(url)) return r2Get(url);
+  const r = await withBlobAccess((access) => blobGet(url, { access, useCache: false }));
+  return r?.stream ? { stream: r.stream, contentType: r.blob?.contentType } : null;
+}
+async function mediaDel(url) {
+  if (!url) return;
+  if (isR2Url(url)) return r2Del([url]);
+  return blobDel(url);
+}
+
 async function downloadBlob(url, dest) {
-  const result = await withBlobAccess((access) => blobGet(url, { access, useCache: false }));
+  const result = await mediaGet(url);
   if (!result?.stream) throw new Error('Uploaded video not found in storage');
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   await pipeline(Readable.fromWeb(result.stream), fs.createWriteStream(dest));
@@ -777,8 +811,8 @@ async function downloadTo(url, dest) {
 async function deleteSourceVideo(source) {
   if (!source) return;
   if (source.kind === 'multi') return void (await Promise.all(source.items.map((i) => deleteSourceVideo(i))));
-  if (source.kind === 'blob') await blobDel(source.url).catch(() => {});
-  if (source.cover) await blobDel(source.cover).catch(() => {});
+  if (source.kind === 'blob') await mediaDel(source.url).catch(() => {});
+  if (source.cover) await mediaDel(source.cover).catch(() => {});
   if (source.kind === 'file' && source.path) fs.rmSync(source.path, { force: true });
 }
 
@@ -868,9 +902,11 @@ async function runPost(post, input, source, only = null) {
         extraTemp.push(wm.file, wm.logo);
         filePath = wm.file;
         if (keys.some((k) => post.targets[k].platform === 'instagram')) {
-          const b = await withBlobAccess((access) =>
-            blobPut(`uploads/wm-${post.id}.mp4`, fs.createReadStream(wm.file), { access, contentType: 'video/mp4', addRandomSuffix: true, multipart: true }),
-          );
+          const b = r2On
+            ? { url: await r2Put(`uploads/wm-${post.id}-${crypto.randomBytes(4).toString('hex')}.mp4`, fs.createReadStream(wm.file), 'video/mp4') }
+            : await withBlobAccess((access) =>
+                blobPut(`uploads/wm-${post.id}.mp4`, fs.createReadStream(wm.file), { access, contentType: 'video/mp4', addRandomSuffix: true, multipart: true }),
+              );
           wmBlob = b.url;
           videoUrl = await signedBlobUrl(b.url);
         }
@@ -967,7 +1003,7 @@ async function runPost(post, input, source, only = null) {
     liveJobs.delete(post.id);
     if (tempFile) fs.rmSync(tempFile, { force: true });
     extraTemp.forEach((f) => f && fs.rmSync(f, { force: true }));
-    if (wmBlob) await blobDel(wmBlob).catch(() => {});
+    if (wmBlob) await mediaDel(wmBlob).catch(() => {});
     if (!failed) await deleteSourceVideo(source);
   }
 }
@@ -1213,6 +1249,10 @@ async function importMedia(link) {
   const ext = path.extname(fileName).toLowerCase() || (type.startsWith('video/') ? '.mp4' : '.jpg');
   const media = type.startsWith('video/') ? 'video' : 'image';
   const stored = `${crypto.randomBytes(8).toString('hex')}${ext}`;
+  if (r2On) {
+    const url = await r2Put(`uploads/link-${stored}`, limited, type);
+    return { kind: 'blob', url, media, name: fileName };
+  }
   if (useBlob) {
     const blob = await withBlobAccess((access) =>
       blobPut(`uploads/link-${stored}`, limited, { access, contentType: type, addRandomSuffix: true, multipart: true }),
@@ -1648,6 +1688,7 @@ app.all(
     if (Date.now() - lastTick < 60_000) return res.json({ ok: true, skipped: true });
     lastTick = Date.now();
     maybeCleanupStorage();
+    waitUntil(moveOldMediaToR2());
     maybeRunRules();
     maybeLoginAlerts();
     maybeMonthlyReports();
@@ -1862,7 +1903,7 @@ app.post(
     const old = b.id ? await db.getWorkspace(req.userId, String(b.id)) : null;
     if (b.id && !old) throw httpError(404, 'Client not found');
     const brand = readBrand(b.brand || {}, old?.brand);
-    if (old?.brand.logoUrl && old.brand.logoUrl !== brand.logoUrl) await blobDel(old.brand.logoUrl).catch(() => {});
+    if (old?.brand.logoUrl && old.brand.logoUrl !== brand.logoUrl) await mediaDel(old.brand.logoUrl).catch(() => {});
     const w = await db.saveWorkspace(req.userId, old?.id || null, name, brand);
     if (Array.isArray(b.channelIds)) {
       const channels = await db.listChannels(req.userId);
@@ -1880,7 +1921,7 @@ app.post(
   '/api/workspaces/:id/delete',
   asyncRoute(async (req, res) => {
     const w = await db.getWorkspace(req.userId, req.params.id);
-    if (w?.brand.logoUrl) await blobDel(w.brand.logoUrl).catch(() => {});
+    if (w?.brand.logoUrl) await mediaDel(w.brand.logoUrl).catch(() => {});
     await db.deleteWorkspace(req.userId, req.params.id);
     res.json({ ok: true });
   }),
@@ -1892,9 +1933,9 @@ app.get(
   asyncRoute(async (req, res) => {
     const w = await db.getWorkspace(req.userId, req.params.id);
     if (!w?.brand.logoUrl) return res.status(404).end();
-    const result = await withBlobAccess((access) => blobGet(w.brand.logoUrl, { access, useCache: false }));
+    const result = await mediaGet(w.brand.logoUrl).catch(() => null);
     if (!result?.stream) return res.status(404).end();
-    res.set('Content-Type', result.blob?.contentType || 'image/png');
+    res.set('Content-Type', result.contentType || 'image/png');
     res.set('Cache-Control', 'private, max-age=300');
     Readable.fromWeb(result.stream).pipe(res);
   }),
@@ -2159,7 +2200,7 @@ app.post(
         await deleteSourceVideo(p.mediaSource).catch(() => {});
         await deleteSourceVideo(p.retrySource).catch(() => {});
       }
-      for (const w of await db.listWorkspaces(u.id)) if (w.brand.logoUrl) await blobDel(w.brand.logoUrl).catch(() => {});
+      for (const w of await db.listWorkspaces(u.id)) if (w.brand.logoUrl) await mediaDel(w.brand.logoUrl).catch(() => {});
     }
     await db.deleteUser(u.id);
     teamCache.delete(u.id);
@@ -2764,9 +2805,9 @@ app.get('/r/:wsId/:month/:sig/logo', async (req, res) => {
   if (!safeEqual(sig, reportSig(wsId, month))) return res.status(404).end();
   const [w] = await db.q('SELECT brand FROM workspaces WHERE id = $1', [wsId]).catch(() => []);
   if (!w?.brand?.logoUrl) return res.status(404).end();
-  const result = await withBlobAccess((access) => blobGet(w.brand.logoUrl, { access, useCache: false })).catch(() => null);
+  const result = await mediaGet(w.brand.logoUrl).catch(() => null);
   if (!result?.stream) return res.status(404).end();
-  res.set('Content-Type', result.blob?.contentType || 'image/png');
+  res.set('Content-Type', result.contentType || 'image/png');
   res.set('Cache-Control', 'public, max-age=86400');
   Readable.fromWeb(result.stream).pipe(res);
 });
@@ -2812,10 +2853,12 @@ function maybeMonthlyReports() {
   );
 }
 
-// ---------- storage cleanup (Vercel Blob) ----------
+// ---------- storage cleanup (Cloudflare R2 and the older Vercel Blob store) ----------
 // Posted media is deleted right after posting. This also deletes (1) media of failed posts once
 // the 24-hour Retry window is over and (2) uploads that never became a post (left older than a day).
+// Each store is checked on its own, so a store that cannot be read is simply skipped.
 const blobPathOf = (url) => {
+  if (isR2Url(url)) return url;
   try {
     return decodeURIComponent(new URL(url).pathname.replace(/^\//, ''));
   } catch {
@@ -2824,19 +2867,22 @@ const blobPathOf = (url) => {
 };
 const sourceUrls = (s) => (!s ? [] : s.kind === 'multi' ? (s.items || []).flatMap(sourceUrls) : [...(s.kind === 'blob' ? [s.url] : []), ...(s.cover ? [s.cover] : [])]);
 
-async function listUploads() {
+// [{ store, url, id, size, uploadedAt }] for one store; id matches blobPathOf(url).
+async function listUploads(store) {
+  if (store === 'r2') return (await r2List('uploads/')).map((o) => ({ store, url: o.url, id: o.url, size: o.size, uploadedAt: o.uploadedAt }));
   const out = [];
   let cursor;
   do {
     const page = await blobList({ prefix: 'uploads/', cursor, limit: 1000 });
-    out.push(...page.blobs);
+    out.push(...page.blobs.map((b) => ({ store, url: b.url, id: b.pathname, size: b.size, uploadedAt: b.uploadedAt })));
     cursor = page.hasMore ? page.cursor : null;
   } while (cursor);
   return out;
 }
+const activeStores = () => [...(r2On ? ['r2'] : []), ...(useBlob ? ['blob'] : [])];
 
 async function cleanupStorage({ dry = false } = {}) {
-  if (!useBlob) return { expired: 0, orphans: 0 };
+  if (!activeStores().length) return { expired: 0, orphans: 0 };
   let expired = 0;
   for (const p of dry ? [] : await db.expiredRetryPosts()) {
     await deleteSourceVideo(p.retrySource);
@@ -2844,17 +2890,87 @@ async function cleanupStorage({ dry = false } = {}) {
     await db.savePost(p);
     expired++;
   }
-  const sources = await db.sourcesInUse();
-  const inUse = new Set(sources.flatMap(sourceUrls).map(blobPathOf).filter(Boolean));
-  const blobs = await listUploads();
-  const kept = blobs.filter((b) => inUse.has(b.pathname)).length;
-  // Safety: waiting posts with stored files but none of them matched = something is off; delete nothing.
-  if (!kept && sources.some((s) => sourceUrls(s).length)) throw new Error('No stored file matched a waiting post; cleanup skipped');
-  const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
-  const orphans = blobs.filter((b) => !inUse.has(b.pathname) && new Date(b.uploadedAt).getTime() < dayAgo);
-  if (!dry) for (let i = 0; i < orphans.length; i += 100) await blobDel(orphans.slice(i, i + 100).map((b) => b.url));
+  const urls = (await db.sourcesInUse()).flatMap(sourceUrls);
+  const out = { expired, orphans: 0, orphanMB: 0, kept: 0, totalFiles: 0, totalMB: 0, dry, stores: {} };
   const mb = (n) => Math.round(n / 1048576);
-  return { expired, orphans: orphans.length, orphanMB: mb(orphans.reduce((n, b) => n + b.size, 0)), kept, totalFiles: blobs.length, totalMB: mb(blobs.reduce((n, b) => n + b.size, 0)), dry };
+  for (const store of activeStores()) {
+    try {
+      const mine = urls.filter((u) => (store === 'r2') === isR2Url(u));
+      const inUse = new Set(mine.map(blobPathOf).filter(Boolean));
+      const files = await listUploads(store);
+      const kept = files.filter((f) => inUse.has(f.id)).length;
+      // Safety: waiting posts with files in this store but none of them matched = something is off; delete nothing.
+      if (!kept && mine.length) throw new Error('No stored file matched a waiting post; cleanup skipped');
+      const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+      const orphans = files.filter((f) => !inUse.has(f.id) && new Date(f.uploadedAt).getTime() < dayAgo);
+      if (!dry) {
+        if (store === 'r2') await r2Del(orphans.map((f) => f.url));
+        else for (let i = 0; i < orphans.length; i += 100) await blobDel(orphans.slice(i, i + 100).map((f) => f.url));
+      }
+      out.orphans += orphans.length;
+      out.orphanMB += mb(orphans.reduce((n, f) => n + f.size, 0));
+      out.kept += kept;
+      out.totalFiles += files.length;
+      out.totalMB += mb(files.reduce((n, f) => n + f.size, 0));
+      out.stores[store] = 'ok';
+    } catch (err) {
+      out.stores[store] = err.message;
+    }
+  }
+  return out;
+}
+
+// Files of waiting posts (and client logos) still in the old Vercel Blob store are copied to R2
+// a few at a time. While that store is suspended this just fails quietly and tries again later.
+const isVercelUrl = (u) => typeof u === 'string' && !isR2Url(u) && /\.blob\.vercel-storage\.com\//.test(u);
+async function copyToR2(url) {
+  const got = await mediaGet(url);
+  if (!got?.stream) throw new Error('File not found in Vercel Blob');
+  const name = decodeURIComponent(new URL(url).pathname.split('/').pop() || 'file').replace(/[^\w.\-]+/g, '_');
+  const folder = /\/brand\//.test(new URL(url).pathname) ? 'brand' : 'uploads';
+  return r2Put(`${folder}/moved-${crypto.randomBytes(6).toString('hex')}-${name}`, got.stream, got.contentType || 'application/octet-stream');
+}
+async function moveSourceToR2(src, old) {
+  if (!src) return src;
+  if (src.kind === 'multi') return { ...src, items: await Promise.all((src.items || []).map((i) => moveSourceToR2(i, old))) };
+  const out = { ...src };
+  if (src.kind === 'blob' && isVercelUrl(src.url)) (old.push(src.url), (out.url = await copyToR2(src.url)));
+  if (isVercelUrl(src.cover)) (old.push(src.cover), (out.cover = await copyToR2(src.cover)));
+  return out;
+}
+let lastMove = 0;
+let moving = false;
+async function moveOldMediaToR2() {
+  if (!r2On || !useBlob || moving || Date.now() - lastMove < 10 * 60 * 1000) return;
+  moving = true;
+  lastMove = Date.now();
+  try {
+    const rows = await db.q(
+      `SELECT id, media_source FROM posts WHERE status IN ('scheduled', 'draft') AND claimed_at IS NULL
+         AND media_source::text LIKE '%blob.vercel-storage.com%' ORDER BY scheduled_at NULLS LAST LIMIT 5`,
+    );
+    for (const r of rows) {
+      const old = [];
+      const next = await moveSourceToR2(r.media_source, old);
+      const done = await db.q(
+        `UPDATE posts SET media_source = $2 WHERE id = $1 AND status IN ('scheduled', 'draft') AND claimed_at IS NULL AND media_source = $3 RETURNING id`,
+        [r.id, JSON.stringify(next), JSON.stringify(r.media_source)],
+      );
+      if (done.length) await Promise.all(old.map((u) => blobDel(u).catch(() => {})));
+      else await r2Del(sourceUrls(next).filter(isR2Url)).catch(() => {}); // post changed meanwhile: drop the copies
+    }
+    const logos = await db.q(`SELECT id, user_id, brand FROM workspaces WHERE brand->>'logoUrl' LIKE '%blob.vercel-storage.com%' LIMIT 5`);
+    for (const w of logos) {
+      const url = await copyToR2(w.brand.logoUrl);
+      await db.q(`UPDATE workspaces SET brand = jsonb_set(brand, '{logoUrl}', to_jsonb($2::text)) WHERE id = $1`, [w.id, url]);
+      await blobDel(w.brand.logoUrl).catch(() => {});
+    }
+    if (rows.length || logos.length) console.log('[storage] moved to R2:', rows.length, 'posts,', logos.length, 'logos');
+  } catch (err) {
+    console.error('[storage] move to R2 failed (will retry)', err.message);
+  } finally {
+    moving = false;
+  }
 }
 
 let lastCleanup = 0;
@@ -2874,9 +2990,10 @@ app.get(
   asyncRoute(async (req, res) => {
     const me = await db.getUser(req.userId);
     if (!me?.isOwner) return res.status(403).json({ error: 'Owner only' });
-    if (!useBlob) return res.json({ bytes: 0, files: 0, limit: 0 });
-    const blobs = await listUploads();
-    res.json({ bytes: blobs.reduce((n, b) => n + b.size, 0), files: blobs.length, limit: 1024 ** 3 });
+    if (!activeStores().length) return res.json({ bytes: 0, files: 0, limit: 0 });
+    const store = activeStores()[0];
+    const files = await listUploads(store);
+    res.json({ bytes: files.reduce((n, f) => n + f.size, 0), files: files.length, limit: (store === 'r2' ? 10 : 1) * 1024 ** 3, store });
   }),
 );
 
@@ -2950,7 +3067,7 @@ if (!config.onVercel) {
   app.listen(config.port, () => {
     console.log(`One Upload running at http://localhost:${config.port}`);
     console.log(`Public address: ${config.baseUrl}`);
-    console.log(`Storage: ${useBlob ? 'Vercel Blob' : 'local files'} · Database: ${db.hasDb ? 'Postgres' : 'MISSING'}`);
+    console.log(`Storage: ${r2On ? 'Cloudflare R2' : useBlob ? 'Vercel Blob' : 'local files'} · Database: ${db.hasDb ? 'Postgres' : 'MISSING'}`);
   });
 }
 

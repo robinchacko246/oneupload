@@ -577,9 +577,10 @@ function sendDirect(data, onProgress) {
   });
 }
 
-// Vercel: upload the video to Vercel Blob first (Vercel itself only accepts 4.5 MB per request),
+// Vercel: upload the video to storage (R2 or Vercel Blob) first (Vercel itself only accepts 4.5 MB per request),
 // then tell the server where it is.
 async function uploadToBlob(file, onProgress, folder = 'uploads') {
+  if (status.uploadBackend === 'r2') return uploadToR2(file, onProgress, folder);
   const { upload } = await import('https://esm.sh/@vercel/blob@2.9.0/client');
   const safeName = file.name.replace(/[^\w.\-]+/g, '_') || 'file';
   const options = {
@@ -594,6 +595,28 @@ async function uploadToBlob(file, onProgress, folder = 'uploads') {
     if (!/access|private|public/i.test(String(err?.message))) throw err;
     return upload(`${folder}/${safeName}`, file, { ...options, access: 'public' });
   }
+}
+
+// Cloudflare R2: the server signs a one-file upload link, the browser PUTs the file to it.
+async function uploadToR2(file, onProgress, folder) {
+  const type = file.type || 'video/mp4';
+  const res = await apiFetch('/api/r2-upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folder, name: file.name, type, size: file.size }),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || `Upload failed (${res.status})`);
+  await new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', j.putUrl);
+    xhr.setRequestHeader('Content-Type', type);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress((e.loaded / e.total) * 100);
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload to storage failed (${xhr.status})`)));
+    xhr.onerror = () => reject(new Error('Upload to storage failed (network or CORS)'));
+    xhr.send(file);
+  });
+  return { url: j.url };
 }
 
 async function postUpload(body) {
@@ -3626,6 +3649,7 @@ async function loadStorage() {
   const pct = s.limit ? Math.min(100, (s.bytes / s.limit) * 100) : 0;
   $('#storBar').style.width = `${pct.toFixed(1)}%`;
   $('#storText').textContent = `${mb(s.bytes)} / ${mb(s.limit)} · ${s.files} ${tr('files', 'files')}`;
+  $('#storName').textContent = s.store === 'r2' ? 'Cloudflare R2' : 'Vercel Blob';
 }
 $('#storClean').addEventListener('click', async () => {
   const r = await apiFetch('/api/storage/cleanup', { method: 'POST' });
