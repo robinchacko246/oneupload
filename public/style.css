@@ -1186,6 +1186,9 @@ textarea:focus, input.text:focus, select.text:focus { border-color: var(--accent
 .pcard .thumb.tall { aspect-ratio: 9 / 16; width: 110px; }
 .qthumb .qn { position: absolute; top: 4px; right: 4px; font-size: 11px; font-weight: 700; background: rgba(0, 0, 0, 0.65); color: #fff; border-radius: 6px; padding: 0 5px; }
 @media (max-width: 640px) { .qitem { grid-template-columns: 56px auto minmax(0, 1fr); } .qitem .acts { grid-column: 1 / -1; } }
+/* "Coming up" sits in a narrow column: buttons go on their own row so they never cover the labels. */
+#upNext .qitem { grid-template-columns: 64px auto minmax(0, 1fr); }
+#upNext .qitem .acts { grid-column: 1 / -1; justify-content: flex-end; }
 
 /* ---------- link in bio ---------- */
 .bio-list { display: grid; gap: 10px; margin-top: 14px; }
